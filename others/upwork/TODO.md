@@ -1,29 +1,22 @@
 # Upwork — TODO
 
-## Build a blockchain portfolio project: AI Agent Vault
+## Blockchain portfolio project: AI Agent Vault
 
-Closes the gap the profile admits — no on-chain / smart-contract work yet —
-before answering the "Blockchain Technical Leader" invite (draft reply in
+Provides on-chain / smart-contract evidence for future proposals. The
+"Blockchain Technical Leader" invite is recorded as closed (draft reply in
 `private/proposals/2026-11-14-blockchain-technical-leader.md`, not sent).
 
-An AI agent trades on-chain, but a smart contract bounds what it can do, so a
-buggy or compromised agent cannot drain funds. An on-chain successor to the
-Crypto.com rotation bot.
+The project lives in its own repo, `~/ws/agent-vault`
+(`github.com/fanchuanster/agent-vault`); its build plan is `ROADMAP.md` there.
 
-- [ ] New public repo `github.com/fanchuanster/agent-vault`, spec-first
-      (OpenSpec or Spec Kit), built with Claude Code
-- [ ] **Contract** — Solidity + Foundry vault: owner holds funds; the agent key
-      may only swap within a per-trade cap, a daily cap and a token/protocol
-      allowlist; owner kill switch
-- [ ] **Tests** — unit, fuzz and invariant tests ("the agent can never move more
-      than X per day"); Slither static analysis
-- [ ] **Agent** — Claude-driven agent that reads market data and proposes swaps
-      through the vault (the rotation strategy, rebuilt)
-- [ ] **Infra** — indexer + status dashboard on Cloudflare Workers, Terraform,
-      GitHub Actions CI
-- [ ] **Docs** — architecture write-up, threat model, decision records
-- [ ] Deploy live on **Base Sepolia** testnet (no real funds)
-- [ ] Add it to the master resume and `private/resumes/ai-blockchain.md`, the
-      Upwork portfolio, and the invite reply; then send the reply
+- [x] Added to the master resume, `private/resumes/ai-blockchain.md` and the
+      invite reply — 2026-11-17
+- [ ] Add it to the Upwork portfolio (and profile skills: Solidity, Foundry)
+- [x] Prepare portfolio copy and profile edits locally — 2026-11-17;
+      `private/profile-update-2026-11-17.md`, not published
+- [x] ~~Send the invite reply~~ — job closed and invitation terminated before
+      it was sent (2026-11-17); the reply stays as a template for similar jobs
 
-Target: first working version in 1–2 weeks.
+Responding to a client invitation does not deduct Connects. Some new accounts
+have an initial purchase / Freelancer Plus requirement before submitting any
+marketplace proposal. See the policy link in the private profile draft.
