@@ -1,6 +1,6 @@
 ---
 name: opentext-central
-description: Entry point for automations against OpenText company portals (Central, Talent Central); asks what to do and routes to the matching skill
+description: Entry point for automations against OpenText company portals (Central, Talent Central, UKG One View payroll); asks what to do and routes to the matching skill
 argument-hint: "[what you want to do]"
 ---
 
@@ -14,6 +14,7 @@ Request: $ARGUMENTS
 |---|---|---|
 | Book leave | available | `book-leaves` |
 | Reimbursement | available: wellness (Well+Being Fitness) only | `reimburse-wellness` |
+| Payslips | available: download the latest and summarise the last pay | `payslips` |
 
 ## Behaviour
 
@@ -32,6 +33,8 @@ Request: $ARGUMENTS
    For Reimbursement, ask for the reimbursement type (only Wellness for now),
    then follow `reimburse-wellness`: show the allowance, then ask for the
    receipt images.
+   For Payslips (also "payroll", "pay stub", "last pay"), follow
+   `payslips`: no inputs are needed, so run it straight away.
 
 ## Adding an action
 
