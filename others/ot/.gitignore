@@ -1,3 +1,5 @@
 .profile/
 __pycache__/
 .pytest_cache/
+.payslips/
+.venv/

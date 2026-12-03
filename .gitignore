@@ -275,3 +275,6 @@ mds/_user/
 # Local agent tooling
 .agents/
 openspec/
+
+# macOS Finder metadata
+.DS_Store
