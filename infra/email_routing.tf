@@ -46,7 +46,6 @@ resource "cloudflare_account_token" "mail" {
 resource "cloudflare_email_routing_dns" "zone" {
   provider = cloudflare.mail
   zone_id  = var.zone_id
-  name     = var.domain
 }
 
 resource "cloudflare_email_routing_address" "owner" {
