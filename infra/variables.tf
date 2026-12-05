@@ -61,3 +61,8 @@ variable "email_dns_records" {
   }))
   default = []
 }
+
+variable "mail_forward_to" {
+  description = "The owner's inbox that the zone's routed addresses (tax@) forward to. Kept in terraform.tfvars, out of the repo."
+  type        = string
+}
