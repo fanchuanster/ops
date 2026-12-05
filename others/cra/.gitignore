@@ -1,0 +1,10 @@
+.profile/
+letters/
+state.json
+summary.json
+.lock
+.venv/
+__pycache__/
+.pytest_cache/
+renewal.log
+slips/
