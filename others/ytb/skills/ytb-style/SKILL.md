@@ -1,0 +1,157 @@
+---
+name: ytb-style
+description: The owner's style rules for turning a processed recording into a finished YouTube video — cut still time, add short funny on-screen text that never covers the subject (little or none on nature), and add mood-matched music from their YouTube Audio Library folder
+argument-hint: "<slug in ~/Movies/Youtube/ready, or 'all'>"
+---
+
+# YouTube Video Style
+
+How every video on the channel should be finished. Request: $ARGUMENTS
+
+This runs after `ytb process` and before `publish` (see the `ytb` skill). Each
+`~/Movies/Youtube/ready/<slug>/` has an `edit.json`. You write it, and
+`ytb render <slug>` builds `video.mp4` from the cut footage in
+`work/<slug>/base.mov`. Commands are `ytb <command>`, the launcher on PATH.
+
+## 0. Prefer Shorts
+
+If the finished video can be a Short (3 minutes or less after pacing and
+trimming), make it one. Portrait footage already is. Landscape footage that
+fits is turned vertical by `process`: the whole frame, uncropped, sits on a
+blurred 9:16 fill. Put on-screen text in the blurred bands above and below the
+picture. They never cover the subject.
+
+Keep it landscape only when a Short would ruin it, for example a wide
+screen-recording demo whose details are unreadable at that size. Ask the
+owner first. If they agree, set `"prefer_short": false` in
+`work/<slug>/plan.json` and run `process` again.
+
+## 1. Reduce still and near-still time
+
+`process` already handles this.
+- **Calm stretches are sped up 4×** in camera and screen footage without much
+  speech. A stretch counts when it lasts 3 s or more, and brief movements up to
+  1 s don't break it. Half a second at normal speed is kept at each edge.
+- **Pauses are cut from talks**, with padding kept.
+
+Check the result: watch the timing in `work/<slug>/clip_*.graph`, or extract a
+few frames. Then fix it if needed:
+- **Too aggressive**, for example the animal's slow movement is the point: set
+  `"pace": false` in `work/<slug>/plan.json` and run `process <name>` again.
+- **Not aggressive enough**: say so, and tune `STILL_MOTION` or `STILL_SPEED` in
+  `pipeline.py`.
+
+## 2. On-screen text: short, funny, only when it adds something
+
+- **Nature, animals, scenery:** zero texts, or at most one short line, such as a
+  wry caption at the opening. Let the footage carry it.
+- **Talks and walks with talking:** one text per beat at most. A hook in the
+  first 2 s, and a punchline or label where something happens.
+- **Screen recordings:** short labels for what to look at, such as "tap here"
+  or "before / after".
+- **Writing the lines:**
+  - A few words: under about 8 English words or 12 Chinese characters.
+  - Playful or punny, said from the subject's point of view when it's an
+    animal.
+  - English, Chinese, or both, to match the video.
+  - No emoji, because the font can't draw them and `render` refuses them.
+- **Don't caption the obvious.** If a line only describes what the viewer can
+  already see and isn't funny, leave it out.
+
+**Never cover the subject.** Before placing any text, look at the frames over the
+text's time span. Extract them with
+`ffmpeg -ss <t> -i ready/<slug>/video.mp4 -frames:v 1 tmp/ytb_<slug>_<t>.jpg`,
+or use `candidates/`. Then choose an `anchor` (`top`, `upper`, `center`, `lower`,
+`bottom`, or a 0–1 fraction of the height) and an `x` (0–1, default 0.5) that
+fall on sky, grass, wall or another empty area.
+- Shorts keep text above 72% of the height, clear of YouTube's buttons and
+  caption.
+- **After rendering, extract a frame at the middle of each text's time and look
+  at it.** Re-place and re-render if the text touches the subject, a face or an
+  important detail.
+
+```json
+"texts": [
+  {"text": "Going down... very carefully", "start": 0.5, "end": 3.0, "anchor": "bottom", "x": 0.35}
+]
+```
+
+`start` and `end` are seconds in the finished video. `size` is optional (a
+fraction of the short side, default 0.065). Each text fades in and out.
+
+## 3. Music from the Audio Library, matched to the content
+
+- **Where tracks come from.** The owner downloads tracks they like from the
+  YouTube Audio Library into `~/Movies/Youtube/music/<mood>/`. The mood folders
+  are happy, calm, funny, bright, dramatic, inspirational, romantic, sad and
+  dark, matching the Library's moods. If a track needs attribution, its credit
+  text goes in a `.txt` with the same name. `ytb music` lists the tracks with
+  their durations and attribution flags.
+- **Pick by content:**
+  - A squirrel's antics or a clumsy animal: funny or happy.
+  - Scenery, a sunset or snow: calm or inspirational.
+  - A walk around town: bright.
+  - A talk: calm or bright, quiet, sitting under the voice.
+  - A screen demo: bright.
+  - Prefer a track at least as long as the video; shorter ones loop. Use
+    `"start"` to skip a slow intro. Don't reuse the track from the last few
+    uploads when another fits.
+- **If no track fits, or the folder is empty,** say which mood is missing, and
+  ask the owner to star and download one. Don't publish without music unless the
+  owner agrees.
+- **Copyright:** never use music from outside that folder. Commercial songs
+  bring Content ID claims, and the platform's licensed sounds can't be added
+  through the API.
+
+```json
+"music": {"track": "funny/Some Track.mp3", "start": 0, "volume": 1.0},
+"originalVolume": 0.6
+```
+
+- **How the mix works:**
+  - **Nature:** the music sits at about -20 LUFS, with ambient sound at 0.6.
+  - **Talks:** the music sits at about -30 LUFS and is pushed down further
+    whenever someone speaks.
+  - The whole mix ends at -14 LUFS.
+  - **Adjusting:** `volume` scales the music, `originalVolume` scales the
+    recording. Set `originalVolume` to 0 to drop wind or traffic completely.
+- **Attribution:** `publish` adds the track's credit text to the description by
+  itself.
+
+### Music for Shorts: add it in the YouTube app
+
+For a Short, the owner may prefer to add the music while uploading in the
+YouTube app. The app's sound library is licensed for Shorts, popular songs
+included, so this is the one legal way to use them. The API can't attach a
+sound, so in that case:
+
+1. Leave `music` null in `edit.json`, render, and get the texts approved.
+2. `ytb phone <slug>` copies the video to `iCloud Drive/YouTube/<slug>.mp4`.
+   It skips a render that is already there. This Mac has no Photos library,
+   so the video goes through iCloud Drive and the Files app.
+3. Post it from the iPhone:
+   - **With computer use** (Claude desktop app, Computer use on): request
+     access to iPhone Mirroring. In the mirrored **Files** app, open
+     iCloud Drive → YouTube → `<slug>.mp4`, then tap **Share → Save Video**.
+     In the YouTube app, tap **+ → Short**, pick that video (the newest in
+     Recents), and tap **Add sound**. Search for a sound that fits by the
+     music rules above. You can't hear songs, so choose by title, genre and
+     mood tags, and say so. Stop before the final upload tap: show the owner
+     the screen and the chosen sound, and tap upload only after they say yes.
+   - **Without it,** the owner does those taps on the phone. The title
+     doesn't matter.
+4. `ytb adopt <slug>` (a dry run) shows which upload it will update, by
+   default the newest. Confirm it's the right video, then run `--yes`. That
+   applies the title, description, tags, privacy, captions and playlist, and
+   moves the folder to `uploaded/`.
+
+Videos uploaded through the app aren't affected by the API project's audit, so
+they go public as set.
+
+## Finish
+
+1. `ytb render <slug>`, then check the text frames as described above.
+2. `render` regenerates the thumbnail candidates from the finished video, so
+   choose `thumbnail.jpg` after the final render. It doesn't apply to Shorts.
+3. Show the owner the texts, the chosen track and the new length alongside the
+   `meta.json` draft. Publish only after they approve.
