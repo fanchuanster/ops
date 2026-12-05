@@ -1,5 +1,5 @@
 bname=wen_dev
-bmain=master
+bmain=main
 git checkout $bmain
 git branch -D $bname
 git fetch

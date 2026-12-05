@@ -1,22 +1,17 @@
 import config from '@payload-config'
-import { getCloudflareContext } from '@opennextjs/cloudflare'
 import { NextResponse } from 'next/server'
 import { getPayload } from 'payload'
 
 import { runOneJob } from '../../../../../lib/conversion/runner'
 import { advanceMasterPipeline } from '../../../../../lib/masterPipeline'
+import { envValue, serverEnv } from '../../../../../lib/env'
 import { logError } from '../../../../../lib/logError'
 
 export const dynamic = 'force-dynamic'
 
-async function conversionSecret(): Promise<string | null> {
-  try {
-    const { env } = await getCloudflareContext({ async: true })
-    const secret = (env as { CONVERTER_SECRET?: string }).CONVERTER_SECRET
-    return secret && secret.length >= 16 ? secret : null
-  } catch {
-    return null
-  }
+function conversionSecret(): string | null {
+  const secret = envValue('CONVERTER_SECRET')
+  return secret && secret.length >= 16 ? secret : null
 }
 
 async function matches(presented: string, expected: string): Promise<boolean> {
@@ -33,7 +28,7 @@ async function matches(presented: string, expected: string): Promise<boolean> {
 }
 
 export async function POST(request: Request) {
-  const expected = await conversionSecret()
+  const expected = conversionSecret()
   if (!expected) return new NextResponse(null, { status: 404 })
 
   const header = request.headers.get('authorization') ?? ''
@@ -48,7 +43,7 @@ export async function POST(request: Request) {
 
   let result
   try {
-    result = await runOneJob((await getCloudflareContext({ async: true })).env as never)
+    result = await runOneJob(serverEnv())
   } catch (error) {
     logError('conversion tick', error)
     return NextResponse.json({ ok: false }, { status: 500 })

@@ -1,0 +1,51 @@
+name: noblesee
+
+services:
+  migrate:
+    build:
+      context: ..
+      target: tools
+    image: noblesee-tools
+    command: ["npm", "run", "migrate"]
+    env_file: .env
+    networks: [default, recirc]
+    restart: "no"
+
+  app:
+    build:
+      context: ..
+      target: runner
+    image: noblesee-web
+    restart: unless-stopped
+    env_file: .env
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    networks: [default, recirc]
+
+  scheduler:
+    image: curlimages/curl:8.17.0
+    restart: unless-stopped
+    environment:
+      CONVERTER_SECRET: ${CONVERTER_SECRET:?CONVERTER_SECRET must be set in .env}
+      TICK_URL: http://app:3000/api/conversion/tick
+    depends_on:
+      app:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "/scheduler/tick-every-minute.sh"]
+    volumes:
+      - ./tick-every-minute.sh:/scheduler/tick-every-minute.sh:ro
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: ["tunnel", "--no-autoupdate", "run"]
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:?TUNNEL_TOKEN must be set in .env}
+    depends_on:
+      - app
+
+networks:
+  recirc:
+    name: recirc_default
+    external: true

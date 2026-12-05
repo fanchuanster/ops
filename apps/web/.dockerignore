@@ -1,3 +1,13 @@
-node_modules
+.env*
+!.env.example
+.dev.vars
 .next
-npm-debug.log
+.open-next
+.wrangler
+.cf-home
+node_modules
+tmp
+services
+mini2
+Dockerfile
+.dockerignore
