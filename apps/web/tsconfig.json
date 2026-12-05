@@ -28,9 +28,6 @@
       ],
       "@/*": [
         "./src/*"
-      ],
-      "open-next-worker": [
-        "./types/openNextWorker.ts"
       ]
     }
   },
@@ -42,6 +39,7 @@
     ".next/dev/types/**/*.ts"
   ],
   "exclude": [
-    "node_modules"
+    "node_modules",
+    "src/migrations/sqlite-history"
   ]
 }

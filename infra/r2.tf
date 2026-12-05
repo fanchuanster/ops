@@ -75,3 +75,38 @@ resource "cloudflare_r2_bucket_lifecycle" "artifacts" {
     },
   ]
 }
+
+/*
+ * The application's own credential for the bucket, now that it reaches R2
+ * over the S3 API from mini2 instead of through a Worker binding
+ * (docs/STORAGE.md). Scoped to this one bucket, object read and write
+ * only: it can neither list other buckets nor change this one's settings.
+ *
+ * R2 derives S3 credentials from an API token: the access key id is the
+ * token's id, the secret is the SHA-256 of the token's value. Both are
+ * outputs below, marked sensitive, to be copied into apps/web/mini2/.env.
+ *
+ * Known gap: Terraform state lives in this same bucket under tf/
+ * (backend.tf), and a bucket-scoped token cannot be narrowed to a prefix.
+ * The application can therefore read the state file. Moving state to its
+ * own bucket closes that and is tracked as follow-up work.
+ */
+locals {
+  r2_bucket_item_read  = "6a018a9f2fc74eb6b293b0c548f38b39"
+  r2_bucket_item_write = "2efd5506f9c8494dacb1fa10a3e7d5b6"
+}
+
+resource "cloudflare_account_token" "app_storage" {
+  account_id = var.account_id
+  name       = "noblesee${local.suffix}-app-storage"
+  policies = [{
+    effect = "allow"
+    permission_groups = [
+      { id = local.r2_bucket_item_read },
+      { id = local.r2_bucket_item_write },
+    ]
+    resources = jsonencode({
+      "com.cloudflare.edge.r2.bucket.${var.account_id}_default_${cloudflare_r2_bucket.artifacts.name}" = "*"
+    })
+  }]
+}

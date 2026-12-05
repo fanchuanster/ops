@@ -52,3 +52,20 @@ output "wrangler_bindings" {
     }]
   }
 }
+
+output "tunnel_token" {
+  description = "TUNNEL_TOKEN for apps/web/mini2/.env: what cloudflared runs the tunnel with."
+  value       = data.cloudflare_zero_trust_tunnel_cloudflared_token.site.token
+  sensitive   = true
+}
+
+output "app_r2_env" {
+  description = "The R2_* lines for apps/web/mini2/.env. Print with: ./infra/tf output -json app_r2_env"
+  sensitive   = true
+  value = {
+    R2_ENDPOINT          = "https://${var.account_id}.r2.cloudflarestorage.com"
+    R2_BUCKET            = cloudflare_r2_bucket.artifacts.name
+    R2_ACCESS_KEY_ID     = cloudflare_account_token.app_storage.id
+    R2_SECRET_ACCESS_KEY = sha256(cloudflare_account_token.app_storage.value)
+  }
+}

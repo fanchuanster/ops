@@ -14,11 +14,15 @@ Next.js 16 (App Router) + React + TypeScript, with **Payload 3 embedded inside
 the same application** as CMS and admin. One deployable serves the public site,
 the JSON API and the editorial admin.
 
-It runs as a **Cloudflare Worker**, built by OpenNext, on **D1** for the
-database and **R2** for book artifacts. Both are reached through Worker
-bindings rather than credentials: there is no connection string and no S3 access
-key in the environment, so there is no secret to lift and replay from elsewhere.
-Infrastructure is managed by Terraform in `infra/`.
+It runs as **one Node container on mini2**, a Mac mini at home, reached only
+through a **Cloudflare Tunnel** — no port is open on the home network and no
+Worker sits in front of it. The database is **Postgres** (a `noblesee` database
+on the instance kj's recirc stack owns), and book artifacts live in **R2**,
+reached over the S3 API with a token scoped to the one bucket. Cloudflare holds
+only DNS, the tunnel, cache rules and R2, all on free plans; everything it holds
+is declared by Terraform in `infra/`. Why the project left Workers, and what it
+accepted in exchange — the site is down whenever mini2 is — is in
+`docs/CLOUDFLARE_ARCHITECTURE.md`.
 
 Business rules live in `apps/web/src/domain` — a framework-independent layer
 that may not import Payload, Next or a database client. That boundary is
@@ -30,77 +34,100 @@ enforced by a check in `npm run verify`, not just documented.
 
 ## Running it
 
-Everything goes through `apps/web/cf`, which runs the toolchain in a container.
-That is not a style preference: wrangler ships `workerd`, the real Workers
-runtime, and workerd needs glibc 2.32+. On an older host — this one is Ubuntu
-20.04 on 2.31 — it cannot start, which takes out `wrangler dev`, the Miniflare
-behind `getPlatformProxy`, and every Payload CLI command that needs a binding.
+Development needs Node 24 and any Postgres; object storage is optional.
 
 ```bash
-cp .env.example .env                  # CLOUDFLARE_API_TOKEN for Terraform
-cp apps/web/.dev.vars.example apps/web/.dev.vars
-# set PAYLOAD_SECRET in .dev.vars — there is no default:  openssl rand -hex 32
-
+docker run -d --name noblesee-dev-db -p 55432:5432 \
+  -e POSTGRES_PASSWORD=dev postgres:18-alpine
 cd apps/web
-./cf npm install
-./cf npm run migrate                  # apply schema to local D1
-./cf npm run seed                     # load the catalog
-../../tools/mirror-r2-local.sh        # copy book artifacts into local R2
-./cf npx wrangler dev --ip 0.0.0.0    # the site, on :8787
+cp .env.example .env.local     # set PAYLOAD_SECRET:  openssl rand -hex 32
+npm install
+npm run migrate                # apply schema to the database DATABASE_URL names
+npm run seed                   # load the catalog
+npm run dev                    # the site, on :3000
 ```
 
-- Site: http://localhost:8787
-- Admin: http://localhost:8787/admin — the editorial UI: review queue, library,
+Without the `R2_*` variables, storage reports itself unconfigured: the catalog
+renders, but the reader and Send-to-Kindle return 502. Point them at any
+S3-compatible store to exercise delivery locally.
+
+- Site: http://localhost:3000
+- Admin: http://localhost:3000/admin — the editorial UI: review queue, library,
   collections, readers. Administrators only.
-- REST: http://localhost:8787/api — Payload's API. GraphQL is disabled
+- REST: http://localhost:3000/api — Payload's API. GraphQL is disabled
   (`graphQL.disable`) and its two routes are deleted, so `/api/graphql` and the
   playground answer the REST handler's own "route not found"; REST and the
   site's own routes are the whole programmable surface. There is no
   generated admin panel; it was deleted on 2026-08-24 once `/admin` covered
-  everything still needed (see `payload.config.ts`), which is also how the
-  Worker bundle stopped growing towards the 10 MB limit. Bootstrap the first
+  everything still needed (see `payload.config.ts`). Bootstrap the first
   administrator with `npm run create-admin`.
-- API docs: http://localhost:8787/api/docs — Swagger UI over the REST API,
+- API docs: http://localhost:3000/api/docs — Swagger UI over the REST API,
   generated from the collection configs (`src/plugins/apiDocs.ts`); the document
   itself is at `/api/openapi.json`. Both are administrators-only and answer 404
   to anyone else, because the document names every collection and its whole
   field shape. Authorize with a personal access token from `/account/tokens`,
   or just stay signed in — the session cookie works too.
-- Health: http://localhost:8787/health — checks D1, not just the process
-- Analytics: Google Analytics 4, configured by `GA_MEASUREMENT_ID` in
-  `wrangler.jsonc` vars (not a secret — a measurement ID is served inside every
-  page). It renders only on the public site and only for requests that actually
-  arrived at `NEXT_PUBLIC_SERVER_URL`'s host, so `wrangler dev` and the
-  `*.workers.dev` URL never reach the property; `/admin` has its own layout and
-  is never measured. The tag is server-rendered — `next/script` inside a client
-  component puts nothing executable in the HTML, which is invisible to Google's
-  own tag detector. See `src/lib/analytics.ts` and `components/GoogleAnalytics.tsx`.
+- Health: http://localhost:3000/health — checks the database, not just the process
+- Analytics: Google Analytics 4, configured by `GA_MEASUREMENT_ID` (not a
+  secret — a measurement ID is served inside every page). It renders only on
+  the public site and only for requests that actually arrived at
+  `NEXT_PUBLIC_SERVER_URL`'s host, so development never reaches the property;
+  `/admin` has its own layout and is never measured. The tag is server-rendered
+  — `next/script` inside a client component puts nothing executable in the
+  HTML, which is invisible to Google's own tag detector. See
+  `src/lib/analytics.ts` and `components/GoogleAnalytics.tsx`.
 
 Migrations are explicit and versioned in `apps/web/src/migrations`; the adapter
-is configured with `push: false` so nothing alters the schema at boot.
+is configured with `push: false` so nothing alters the schema at boot. The
+SQLite migrations from the D1 era are kept, unindexed, in
+`src/migrations/sqlite-history/`; the Postgres history starts from a baseline
+taken on 2026-12-05.
 
 The seed loads the curatorial collections and two reference books (Tao Te Ching;
 The Analects, in three parts, which exercises staged release). It is idempotent
 — matched on slug and updated in place — and deliberately manual rather than
 automatic, because updating in place would quietly revert an editor's changes.
 
-Its `storageKey` values point at artifacts that really exist in the production
-R2 bucket, so delivery has real files behind it. `mirror-r2-local.sh` copies
-those objects into the local bucket; without it the catalog renders but the
-reader and Send-to-Kindle return 502.
-
 ### Deploying
 
+The stack is `apps/web/mini2/compose.yaml`: a one-shot `migrate` (the `tools`
+image, full source), then `app` (the slim standalone server), `scheduler`
+(ticks the conversion pipeline once a minute) and `cloudflared` (the tunnel).
+It joins kj's `recirc_default` network to reach Postgres at `postgres`, so the
+recirc stack must be running first.
+
+Once, on the machine you deploy from:
+
 ```bash
-cd apps/web
-./cf npx wrangler secret put PAYLOAD_SECRET   # once, per environment
-./cf npm run deploy
+cp apps/web/mini2/.env.example apps/web/mini2/.env   # fill it in; git-ignored
 ```
 
-The bundle is ~5.9 MB gzipped, against a 10 MB limit on Workers Paid. It does
-not fit the 3 MB free tier — Payload's admin UI is most of it. The measurements
-behind that, and what a free-tier split would cost, are in
-`docs/CLOUDFLARE_ARCHITECTURE.md`.
+The compose client reads `.env` locally and hands the values to mini2's
+daemon, so the file lives here, never on mini2's disk and never in git. Then
+build on mini2 and roll the stack:
+
+```bash
+cd apps/web/mini2
+docker --context mini2 compose up -d --build
+docker --context mini2 compose logs -f app scheduler cloudflared
+```
+
+`up` runs `migrate` to completion before `app` starts, so a release with a new
+migration applies it first; a failed migration leaves the previous `app`
+running.
+
+### Running maintenance scripts against production
+
+Production's database is reachable only on mini2's docker network, so the
+scripts run there, in the `tools` image:
+
+```bash
+cd apps/web/mini2
+docker --context mini2 compose run --rm migrate npm run release-exports
+docker --context mini2 compose run --rm migrate npm run requeue-covers
+```
+
+Every script prints the database it is about to change before doing anything.
 
 ### Creating an administrator
 
@@ -111,44 +138,30 @@ browser. Use:
 
 ```bash
 cd apps/web
-./cf npm run create-admin          # local D1
-./cf npm run create-admin:remote   # the live production database
+npm run create-admin                                              # local
+docker --context mini2 compose -f mini2/compose.yaml run --rm -it migrate npm run create-admin   # production
 ```
 
 It prompts for an email and a password (echo off; `ADMIN_EMAIL` and
 `ADMIN_PASSWORD` work too for non-interactive use). An address that already
 exists is promoted to admin rather than duplicated, and a promotion leaves the
-password alone.
-
-Run it from a real terminal rather than piping input, so the password is
-prompted for instead of sitting in your shell history.
-
-The remote variant selects `wrangler.remote.jsonc`, which carries
-`"remote": true` on the D1 and R2 bindings so the script acts on live data from
-your machine. That flag lives in a *separate* config on purpose: putting it in
-`wrangler.jsonc` would silently repoint `npm run migrate`, `npm run seed` and
-`wrangler dev` at production too. The target is selected by `ADMIN_TARGET`
-rather than a `--remote` argument because `payload run` replaces `process.argv`
-before the script runs, so a flag would vanish silently and the script would
-act on the wrong database while reporting success.
+password alone. Run it from a real terminal rather than piping input, so the
+password is prompted for instead of sitting in your shell history.
 
 ## Development
 
 ```bash
 cd apps/web
-./cf npm run verify   # generate types, domain-boundary check, typecheck, unit tests
-npm run vibe-check    # typecheck and lint — no container, nothing touches a binding
+npm run verify        # generate types, domain-boundary check, typecheck, unit tests
+npm run vibe-check    # typecheck and lint
 ```
 
-`vibe-check` is the fast one and runs on the host: `tsc --noEmit && eslint .`
-needs neither wrangler nor a D1 binding. `verify` still needs `./cf`, because
-its first step generates Payload's types against local D1 — and a stale
-`src/payload-types.ts` is not a harmless staleness: it is the file `tsc` checks
-every `payload.create` against, so a field removed from a collection keeps
-failing the typecheck until the types are regenerated.
+A stale `src/payload-types.ts` is not a harmless staleness: it is the file
+`tsc` checks every `payload.create` against, so a field removed from a
+collection keeps failing the typecheck until `verify` regenerates the types.
 
 ```bash
-./tools/smoke-test.sh                                # HTTP-level checks, localhost:8787
+./tools/smoke-test.sh                                # HTTP-level checks, localhost:3000
 BASE_URL=https://books.noblesee.com ./tools/smoke-test.sh  # read-only against production
 ```
 
@@ -176,7 +189,7 @@ generated rather than committed so it is reproducible instead of a pile of
 binaries nobody can regenerate.
 
 This used to stand in for a conversion pipeline that did not yet generate
-EPUB. It no longer stands in for anything — the pipeline runs in the Worker
+EPUB. It no longer stands in for anything — the pipeline runs in the application
 and builds real editions (docs/PIPELINE.md section 13) — but the seed is still how
 the catalog gets books without uploading any.
 
@@ -311,14 +324,12 @@ apps/web/                    the application — public site, API and admin
   src/app/(payload)/         admin and API routes
   src/migrations/            versioned schema migrations
   src/seed/                  catalog seed
-  cf                         runs the toolchain in a container (see "Running it")
   scripts/create-admin.ts    bootstraps an admin once the first-user screen is gone
-  wrangler.jsonc             Worker bindings — mirrors `terraform output`
-  wrangler.remote.jsonc      the same bindings, pointed at live D1/R2 (opt-in only)
-  worker-entry.ts            OpenNext's handler plus the conversion cron
+  Dockerfile                 `runner` (standalone server) and `tools` (migrations, scripts)
+  mini2/                     the production compose stack, its scheduler and .env template
   src/lib/conversion/        the pipeline: DOCX, EPUB, the LLM client, the runner
 content/seed/                generated book artifacts (DOCX/EPUB/PDF)
-infra/                       Terraform: R2, D1, DNS, the custom domain
+infra/                       Terraform: R2, DNS, the tunnel, cache rules
 tools/                       smoke test, seed-content generator, R2 mirror, PDF shrinker
 docs/                        architecture decisions and roadmap
 ```
@@ -340,19 +351,14 @@ Two things must be true before anything arrives:
    it, deliberately prominently: Amazon **silently discards** documents from an
    unapproved sender — no bounce, no error, the book simply never appears — so
    this is the one failure the UI has to prevent rather than report.
-2. **The sending domain is verified.** Workers cannot speak SMTP, so delivery
-   goes over Resend's HTTP API. Set `RESEND_API_KEY` as a Worker secret, and put
+2. **The sending domain is verified.** Delivery goes over Resend's HTTP API.
+   Set `RESEND_API_KEY` in `apps/web/mini2/.env`, and put
    the SPF/DKIM records Resend issues into `email_dns_records` in
    `infra/terraform.tfvars`. Amazon drops mail failing either check, just as
    silently.
 
 With `RESEND_API_KEY` unset the feature switches itself off rather than
 offering a button that cannot work.
-
-```bash
-cd apps/web
-./cf npx wrangler secret put RESEND_API_KEY
-```
 
 The sender address lives in `src/domain/kindle.ts` as one constant, so the
 reminder shown to readers and the `From:` header cannot drift apart.

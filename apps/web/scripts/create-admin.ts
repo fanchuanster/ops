@@ -2,10 +2,7 @@ import { createInterface } from 'node:readline/promises'
 import { stdin, stdout } from 'node:process'
 import { Writable } from 'node:stream'
 
-const CONTEXT_SYMBOL = Symbol.for('__cloudflare-context__')
-
-const remote = process.env.ADMIN_TARGET === 'remote'
-const configPath = remote ? 'wrangler.remote.jsonc' : 'wrangler.jsonc'
+import { announceDatabaseTarget } from './databaseTarget'
 
 let rl: ReturnType<typeof createInterface> | null = null
 
@@ -40,19 +37,7 @@ async function askSecret(question: string): Promise<string> {
 }
 
 async function main() {
-  if (remote) {
-    console.log('\n  Target: PRODUCTION (live D1 via remote bindings)\n')
-  } else {
-    console.log('\n  Target: local D1 in .wrangler/\n')
-  }
-
-  const { getPlatformProxy } = await import('wrangler')
-  const proxy = await getPlatformProxy({ configPath, envFiles: [] })
-  ;(globalThis as Record<symbol, unknown>)[CONTEXT_SYMBOL] = {
-    env: proxy.env,
-    cf: proxy.cf,
-    ctx: proxy.ctx,
-  }
+  announceDatabaseTarget()
 
   try {
     const email = process.env.ADMIN_EMAIL || (await ask('  Email: '))
@@ -101,10 +86,9 @@ async function main() {
     })
 
     console.log(`\n  Created admin: ${email}`)
-    console.log(remote ? '  Sign in at https://books.noblesee.com/admin\n' : '  Sign in at http://localhost:8787/admin\n')
+    console.log(`  Sign in at ${process.env.NEXT_PUBLIC_SERVER_URL || 'http://localhost:3000'}/admin\n`)
   } finally {
     rl?.close()
-    await proxy.dispose()
   }
 }
 
