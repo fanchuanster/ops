@@ -59,8 +59,6 @@ echo "Cloudflare token check"
 echo
 
 check "R2"              "Account · Workers R2 Storage · Edit" "accounts/$ACCOUNT/r2/buckets"
-check "D1"              "Account · D1 · Edit"                 "accounts/$ACCOUNT/d1/database"
-check "Workers Scripts" "Account · Workers Scripts · Edit"    "accounts/$ACCOUNT/workers/scripts"
 check "DNS"             "Zone · DNS · Edit"                   "zones/$ZONE/dns_records"
 check "Single Redirect" "Zone · Single Redirect · Edit"       "zones/$ZONE/rulesets"
 check "Tunnel"          "Account · Cloudflare Tunnel · Edit"  "accounts/$ACCOUNT/cfd_tunnel?per_page=1"
@@ -78,10 +76,6 @@ else
     echo
     echo "Editing a token REPLACES its permission list — granting one can revoke"
     echo "another. Set them all in a single edit, then re-run this."
-    echo
-    echo "If D1 is missing and the dropdown does not offer it: the token is"
-    echo "scoped to \"All accounts\". D1 is only listed when Account Resources"
-    echo "names one specific account."
 fi
 
 exit $((MISSING > 0))

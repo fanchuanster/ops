@@ -61,11 +61,12 @@ by email.
 
 ## 2.1 Next.js + Payload is the platform
 
-**Next.js + React + TypeScript with Payload CMS on Cloudflare D1.**
+**Next.js + React + TypeScript with Payload CMS on Postgres.**
 Payload runs *inside* the Next application, so admin, API and public
-site are one deployable: a **Cloudflare Worker** built by OpenNext, on
-**D1** and **R2**, both reached as Worker *bindings* — which is why no
-connection string and no S3 access key exists in the environment.
+site are one deployable: a **Docker container on mini2**, the home
+server, behind a Cloudflare Tunnel. The database is a `noblesee`
+database in the Postgres instance that kj owns on mini2; objects live in
+**R2**, reached over the S3 API with a key scoped to one bucket.
 
 Migrations are explicit and versioned, and the adapter runs with `push`
 off. **Nothing may alter the schema at boot.**
@@ -79,8 +80,7 @@ want; it is not a reason to bring back a second admin.
 **The API is REST, and only REST.** GraphQL is disabled and its routes
 deleted. Nothing called it — the site is server components and server
 actions over Payload's local API — and it cost a second access-control
-surface to get right plus a schema built at boot in a Worker measured
-against a 10 MB limit. The OpenAPI document is generated from the
+surface to get right plus a schema built at boot. The OpenAPI document is generated from the
 collection configs so it cannot drift, and is administrators-only
 because it maps every collection and field.
 
@@ -94,11 +94,12 @@ scheduling, delivery authorization and credit accounting, payment state,
 rights enforcement, conversion orchestration, Kindle delivery, and all
 AI and API integrations.
 
-**Do not put long computation in the Worker.** A Worker is billed and
-limited by CPU time. Anything wanting an OCR model, a font stack or a
-native library belongs behind an HTTP call — as Adobe PDF Services and
-xAI already are. I/O-shaped request handling belongs on the Worker;
-computation does not.
+**Do not put long computation in the app.** mini2 is an 8 GB machine
+shared with kj's stack, and the site goes down when it does. Anything
+wanting an OCR model or a GPU belongs behind an HTTP call — as Adobe PDF
+Services and xAI already are. I/O-shaped request handling and light
+work such as EPUB assembly belong in the app; heavy computation does
+not.
 
 ## 2.2 Open source and third-party integration are welcome
 
@@ -178,22 +179,26 @@ effect in `Reader`, and `window.location.assign` in `UploadForm`.
 
 # 3. ARCHITECTURE
 
-One Worker serves the public site, the API, the editorial UI **and the
-conversion pipeline**, over D1 and R2 bindings, calling out to Adobe PDF
-Services, xAI, Stripe and Resend. A cron trigger advances one book a
-minute.
+One app container on mini2 serves the public site, the API, the
+editorial UI **and the conversion pipeline**, over Postgres and R2,
+calling out to Adobe PDF Services, xAI and Resend. A scheduler container
+calls the tick endpoint once a minute to advance one book. cloudflared
+dials out from mini2, so no home port is open.
 
-**There is no converter service and no container in production.** The
-dividing line is CPU shape, not importance: work that is I/O runs on the
-Worker, work that needs a model or a native library goes behind an HTTP
-call. Kindle delivery is not a separate service either — Workers cannot
-speak SMTP, so it goes over an HTTP email API.
+**Availability follows mini2, by decision.** When mini2 or its network
+is down, readers get Cloudflare's error page; there is no fallback.
+That bought a zero Cloudflare bill and no bundle or CPU limits. The
+Postgres data is protected by kj's backups: WAL shipped to R2 every 30
+seconds, weekly base backups, three weeks kept.
 
-Deployment is Wrangler for the Worker and Terraform for everything
-Cloudflare holds. Development uses a container for the toolchain only,
-for a glibc reason `README.md` documents. Kubernetes remains a possible
-future target — do not introduce Kubernetes-specific complexity into the
-MVP.
+The dividing line for what runs here is CPU shape, not importance:
+I/O-shaped work runs in the app, work that needs a model goes behind an
+HTTP call. Kindle delivery goes over Resend's HTTP API.
+
+Deployment is `docker --context mini2 compose up -d --build` from
+`apps/web/mini2/`, and Terraform for everything Cloudflare holds.
+Kubernetes remains a possible future target — do not introduce
+Kubernetes-specific complexity into the MVP.
 
 ---
 

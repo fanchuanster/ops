@@ -1,9 +1,6 @@
 # DNS.
 #
-# The site's record (books.<domain>) is intentionally absent:
-# cloudflare_workers_custom_domain in worker.tf creates and owns it.
-# Defining one here as well would give two resources a claim on the same
-# record. The apex and www have no records: the site moved to books on
+# The site's record (books.<domain>) is the tunnel CNAME in tunnel.tf. The apex and www have no records: the site moved to books on
 # 2026-10-28 and noblesee.com itself points nowhere.
 
 # Records that authorise NobleSee to send mail as this domain, for

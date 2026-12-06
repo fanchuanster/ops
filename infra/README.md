@@ -1,22 +1,10 @@
 # NobleSee infrastructure
 
 Terraform for the Cloudflare resources the site runs on: the R2 artifact
-bucket, DNS, the tunnel that serves the site from mini2, its cache rules and
-the application's bucket-scoped R2 token. Until the move to mini2 is torn
-down (openspec change `move-books-to-mini2`) it also still holds the D1
-database and the Worker's attachment to the domain, kept as the rollback
-target.
-
-## What Terraform does and does not own
-
-Terraform owns **infrastructure**. It does not own the **Worker script** —
-that is built by OpenNext and shipped by `wrangler`.
-
-The split is deliberate. Putting the compiled bundle in
-`cloudflare_workers_script` would make every `wrangler deploy` show up as
-drift on the next `terraform plan`, with Terraform trying to roll the code
-back to whatever it last saw. Splitting on the code/infra line stops the two
-tools fighting over one resource.
+bucket, DNS, the tunnel that serves the site from mini2, its cache rules, the
+application's bucket-scoped R2 token, and the tokens and state bucket Terraform
+itself runs with. The app's code runs on mini2 and is deployed with Docker
+Compose (`apps/web/mini2/`), not from here.
 
 ## Credentials
 
@@ -58,13 +46,6 @@ Editing a Cloudflare token **replaces** its permission list rather than adding
 to it, so granting one permission can silently revoke another. Set them all in
 a single edit.
 
-**D1 only appears if the token is scoped to one specific account.** With
-*Account Resources* set to "All accounts", the permission dropdown does not
-offer D1 at all — it is not hidden behind a search term or a plan, it is simply
-absent from the list. Scope the token to the single NobleSee account and it
-appears. This cost an afternoon: the failure looks like a missing permission
-that cannot be granted, when it is really a scope that suppresses the option.
-
 Verify a token with:
 
 ```bash
@@ -82,8 +63,8 @@ first, which says nothing useful about what to fix.
 ```bash
 set -a; . ./.env; set +a
 ACC=<account-id>; ZONE=<zone-id>
-for p in "accounts/$ACC/r2/buckets" "accounts/$ACC/d1/database" \
-         "accounts/$ACC/workers/scripts" "zones/$ZONE/rulesets" \
+for p in "accounts/$ACC/r2/buckets" "accounts/$ACC/cfd_tunnel" \
+         "accounts/$ACC/tokens" "zones/$ZONE/rulesets" \
          "zones/$ZONE/dns_records"; do
   printf '%-40s %s\n' "$p" \
     "$(curl -s -o /dev/null -w '%{http_code}' \
@@ -118,40 +99,24 @@ yourself.
 
 ### Serving from mini2
 
-The tunnel, its ingress and the app's R2 token exist from the first apply;
-whether the public hostname points at them is a switch. Copy the outputs into
-`apps/web/mini2/.env` on the machine you deploy from:
+books.noblesee.com is a CNAME to the tunnel (`tunnel.tf`); cloudflared on
+mini2 dials out to it. Copy the outputs into `apps/web/mini2/.env` on the
+machine you deploy from:
 
 ```bash
 ./infra/tf output -raw tunnel_token       # TUNNEL_TOKEN
 ./infra/tf output -json app_r2_env        # the four R2_* lines
 ```
 
-To rehearse before cutover, route a spare hostname to mini2 and set
-`NEXT_PUBLIC_SERVER_URL` to it while rehearsing:
+To try a change on a spare hostname first, route it to mini2 as well:
 
 ```bash
 ./infra/tf apply -var rehearsal_hostname=mini2-books.noblesee.com
 ```
 
-The cutover is **two applies, never one**. The Worker's custom domain and the
-tunnel's CNAME claim the same hostname, and Terraform does not order the
-destroy of one resource before the create of an unrelated other, so a single
-apply can fail on a record that already exists. A validation refuses
-`serve_from_mini2 = true` while `worker_deployed` is still true:
-
-```bash
-./infra/tf apply -var worker_deployed=false                          # Worker detached; site down
-./infra/tf apply -var worker_deployed=false -var serve_from_mini2=true   # tunnel CNAME; site back
-```
-
-Record both values in `terraform.tfvars` afterwards. Rolling back is the same
-two steps in reverse.
-
-`worker_deployed` also drives the Worker's cron and its workers.dev address
-(`worker.tf`), so the first apply silences the old Worker completely and a
-rollback brings all three back. Done on 2026-12-06 between 02:02:55 and
-02:04:42 UTC; the final D1 export is `noblesee/backups/d1/d1-final-20261206T0203Z.sql`.
+The site moved here from a Worker on 2026-12-06, between 02:02:55 and
+02:04:42 UTC. The Worker was deleted the same day, so there is no rollback
+to it; the final D1 export is `noblesee/backups/d1/d1-final-20261206T0203Z.sql`.
 
 The app's R2 token is scoped to the artifacts bucket. Terraform state lives in
 a separate bucket (see State), so the application cannot read it.
@@ -160,38 +125,11 @@ Cache rules cache only `/_next/static/*`, whose names carry a content hash,
 and bypass everything else. Pages and covers are answered per viewer and must
 never be cached by URL.
 
-### Ordering: the Worker must exist before the domain attaches to it
-
-A custom domain cannot point at a Worker that has not been deployed, so the
-first run is three steps:
-
-```bash
-./infra/tf apply                                 # 1. bucket, D1, DNS
-cd apps/web && npx wrangler deploy               # 2. the Worker itself
-./infra/tf apply -var worker_deployed=true       # 3. attach the domain
-```
-
-Set `worker_deployed = true` in `terraform.tfvars` afterwards; it is only
-false for the initial bootstrap.
-
-Wire the Worker's bindings from Terraform rather than by hand:
-
-```bash
-./infra/tf output -json wrangler_bindings
-```
-
 ## Decisions worth knowing
-
-**D1, not Hyperdrive.** Hyperdrive is a connection *pooler* — it still needs a
-PostgreSQL server reachable from the public internet, which would mean adding a
-database vendor alongside Cloudflare. That is the opposite of what
-"Cloudflare-native" is for. D1 is Cloudflare's own database and Payload has a
-SQLite adapter. The cost, paid once: the schema migrations were written for
-PostgreSQL and have to be regenerated for SQLite.
 
 **The bucket is private, and stays that way.** There is no public-access
 resource in `r2.tf` on purpose. Every artifact is reached through a short-lived
-signed URL or streamed by the Worker after a server-side authorization
+signed URL or streamed by the app after a server-side authorization
 decision. A public bucket would defeat the rights, staged-release and
 download-limit rules in one step.
 
@@ -202,11 +140,6 @@ URL's response if it ever obtained one.
 **Lifecycle rules sweep `conversion/` only.** Anything under `books/` is the
 product of OCR, proofreading and human review — the expensive part of this
 project — and must never be aged out by a storage rule.
-
-**Read replication is disabled on D1.** Payload reads and writes on the same
-request path (sessions, the download ledger). An eventually-consistent replica
-would let a reader's own download briefly vanish from their history and, worse,
-let the download limit under-count.
 
 ## State
 
@@ -238,8 +171,8 @@ rather than destroying wholesale.
 
 ## Known drift
 
-The site is served on `books.noblesee.com`, whose record
-`cloudflare_workers_custom_domain` creates and owns. The apex `noblesee.com`
+The site is served on `books.noblesee.com`, whose record is the tunnel CNAME
+in `tunnel.tf`. The apex `noblesee.com`
 and `www` deliberately point nowhere; if a hand-made apex record (such as the
 old Cloudflare Tunnel CNAME) is still in the zone, delete it in the dashboard —
 it is not managed here.
@@ -252,8 +185,8 @@ Nothing in this configuration touches OCR any more. Phase 1 runs on
 returns a DOCX master in one call — see docs/PIPELINE.md section 8.
 
 Adobe is not provisioned as infrastructure and never appears here. It has
-no resources to create: the Worker holds `ADOBE_CLIENT_ID` and
-`ADOBE_CLIENT_SECRET` as secrets, both issued by hand from the Adobe
+no resources to create: `ADOBE_CLIENT_ID` and `ADOBE_CLIENT_SECRET` live in
+`apps/web/mini2/.env`, both issued by hand from the Adobe
 Developer Console, and there is nothing for Terraform to own.
 
 ### What was decommissioned
@@ -271,18 +204,10 @@ still enabled. `disable_on_destroy = false` was set deliberately so that
 turning an API off would be a separate decision rather than a side effect
 of a destroy. Neither costs anything while unused.
 
-Two loose ends outside Terraform's reach:
-
-- The Worker still carries a `GOOGLE_SERVICE_ACCOUNT_KEY` secret. The key
-  it holds was deleted at Google and authenticates nothing, so this is
-  tidiness rather than exposure. Removing it redeploys the Worker:
-
-  ```bash
-  cd apps/web && ./cf npx wrangler secret delete GOOGLE_SERVICE_ACCOUNT_KEY
-  ```
+One loose end outside Terraform's reach, now closed:
 
 - The pre-move state object, `s3://noblesee/tf/terraform.tfstate`, was deleted
   on 2026-12-06. State versions written before that contained the
-  service-account key as it was written; it is revoked, not redacted. It is revoked, not redacted — which is the usual
+  service-account key as it was written. It is revoked, not redacted — which is the usual
   outcome for a credential that has ever been in Terraform state, and the
   reason state lives in the private bucket.

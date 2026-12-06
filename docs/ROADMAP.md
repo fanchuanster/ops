@@ -1,8 +1,8 @@
 # NobleSee — Roadmap
 
-The platform was rebuilt on Next.js + Payload in August 2026 (NR-31), and moved
-from PostgreSQL in a container to Cloudflare D1 + Workers on 2026-08-13 (see
-`docs/CLOUDFLARE_ARCHITECTURE.md`).
+The platform was rebuilt on Next.js + Payload in August 2026 (NR-31), ran on
+Cloudflare D1 + Workers from 2026-08-13, and moved to Postgres on mini2 behind a
+Cloudflare Tunnel on 2026-12-06 (see `docs/CLOUDFLARE_ARCHITECTURE.md`).
 
 What exists today is a working reading site: a catalog, book pages, an
 in-browser reflowable reader, reader accounts, Send-to-Kindle, a credit
@@ -26,16 +26,16 @@ oversight.
 - **Whole books** — Parts and staged release were removed on 2026-08-14. A book
   is one record, one master, one set of formats.
 - **The conversion pipeline** — OCR, structure, DOCX master, EPUB 3 and R2,
-  all of it inside the Worker. It was a standalone container with an async job
+  all of it inside the app. It was a standalone container with an async job
   API and a pull handoff until 2026-08-26, when the container was deleted and
   the work moved in (`docs/CLOUDFLARE_ARCHITECTURE.md`); PDF rendering went
   with it and nothing renders a PDF today.
 - **Phase 1 on Adobe PDF Services** — a scanned PDF is OCR'd and mastered in
-  one Export PDF call from the Worker, replacing Google Document AI on
+  one Export PDF call from the app, replacing Google Document AI on
   2026-08-19 and taking `domain/ocr.ts` with it. Traditional Chinese via
   `ocrLang: zh-Hant`; running heads land in Word's header parts and headings
   come back as `Heading 1`/`Heading 2`, so neither has to be inferred any more.
-  A DOCX or plain-text upload is mastered by the Worker itself — parsing a zip
+  A DOCX or plain-text upload is mastered by the app itself — parsing a zip
   and writing one is milliseconds, not the OCR model that made this heavy.
 - **Upload portal** — file-only upload with metadata read from the file
   (UTF-16/UTF-8/GBK/Big5), an editable summary, a private draft workspace with
@@ -76,8 +76,8 @@ oversight.
   day it shipped.
 - **Default covers** — the book's own first pages, used wherever nobody has
   uploaded a cover (2026-08-23). Rendered in the uploader's browser by pdf.js,
-  not on the server: the page image is already downloaded there, and a Worker
-  has no business rasterizing a PDF. Three candidate pages are offered and the
+  not on the server: the page image is already downloaded there, and the
+  server has no business rasterizing a PDF. Three candidate pages are offered and the
   chosen one is kept, because page one is the cover the publisher printed for a
   scan but a title page or a blank for anything else. It is not a pipeline
   stage, since the books that most need a cover are the two the pipeline never
@@ -85,8 +85,9 @@ oversight.
   holds the rules and box (800 × 1200), `lib/client/coverImages.ts` does the
   rendering.
 - **Authorized delivery** — the three domain rules wired to artifact streaming
-  through the Worker (`src/lib/authorizeDownload.ts`). Not signed URLs: the R2
-  binding has no presigning, and streaming turned out to be the better shape.
+  through the app (`src/lib/authorizeDownload.ts`). Not signed URLs: no URL
+  should outlive the authorization decision that produced it. (On Workers the R2
+  binding could not presign at all; the S3 API can, and it is still not used.)
 - **In-browser reflowable EPUB reading** (epub.js) — rebuilt after the
   WordPress removal (NR-16).
 - **Reader accounts** — sign-up, log-in and account pages against Payload auth,
@@ -115,8 +116,8 @@ oversight.
   carries a recognisable `nbl_pat_` prefix. One per account, so minting is also
   rotating. It was a checkbox in the CMS until 2026-08-24, which made ticking it
   the one legitimate reason a *reader* ever had to open `/cms`.
-- **Send-to-Kindle** (NR-17) — over Resend's HTTP API, because Workers cannot
-  speak SMTP. Authorized by the same path as any delivery and recorded in the
+- **Send-to-Kindle** (NR-17) — over Resend's HTTP API, chosen when Workers
+  could not speak SMTP and kept because it works. Authorized by the same path as any delivery and recorded in the
   same ledger.
 - **Admin bootstrap** — `npm run create-admin`, for after the first-user screen
   is gone.
@@ -132,7 +133,11 @@ oversight.
   Readers are read-only — the design's suspend control has no account state
   behind it, and a button that only looks like it suspends someone is worse
   than no button.
-- **Infrastructure as code** — Terraform for R2, D1, DNS and the custom domain.
+- **Infrastructure as code** — Terraform for R2, DNS, the tunnel, cache rules
+  and the tokens Terraform itself runs with; state in a bucket of its own.
+- **Self-hosted on mini2** (2026-12-06) — Next + Payload in Docker on kj's
+  Postgres, behind a Cloudflare Tunnel; WAL backups to R2. Zero Cloudflare bill;
+  availability follows mini2 by decision.
 - **Converter, partially** — PyMuPDF rendering, PaddleOCR behind a replaceable
   interface, normalization/structure, and python-docx master generation, driven
   by a CLI.
@@ -151,17 +156,16 @@ oversight.
   `domain/googleIdentity.ts` under test, not in the handler: an unverified
   Google email is refused outright, because linking one to an existing account
   would be account takeover. Requires the redirect URIs registered in the Google
-  Cloud Console and the credentials uploaded as Worker secrets — see
-  `.env.example`.
+  Cloud Console and the credentials in `apps/web/mini2/.env`.
 - **AI-assisted OCR correction** — `correct` proposes, a human approves in a
   review file, `apply` edits. Never silent rewriting, per `CLAUDE.md` section 7,
   and enforced by deterministic guardrails rather than by the prompt: a proposal
   that changes more than two substantive characters is refused as a rewrite, and
   the refusal is recorded. The provider is xAI by default and a self-hosted
   vLLM endpoint by configuration (`CLAUDE.md` section 4).
-- **The conversion pipeline runs in the Worker** (2026-08-26) — the Python
-  container is deleted. Driven by a cron trigger once a minute, one book per
-  tick, claimed with the same compare-and-swap the poll used. `CLAUDE.md`
+- **The conversion pipeline runs in the app** (2026-08-26) — the Python
+  container is deleted. Driven once a minute, one book per tick (a Workers
+  cron then, the mini2 scheduler container since 2026-12-06), claimed with the same compare-and-swap the poll used. `CLAUDE.md`
   section 13.
 
 ## Not built
@@ -188,11 +192,10 @@ oversight.
   `tools/generate-seed-content.py` still writes the seed library's own
   reproducible artifacts into `content/seed/`.
 
-- **Cover image processing** — Payload uses `sharp`, a native binary that cannot
-  run on a Worker, so an *uploaded* cover is stored at whatever size it arrives.
-  Cloudflare Images is the remaining option, the container that was the other
-  one having been deleted; resizing in the browser before the upload is the
-  cheaper answer and is what generated covers already do. Those are unaffected:
+- **Cover image processing** — an *uploaded* cover is stored at whatever size it
+  arrives, because `sharp` could not run on Workers. It can on mini2, so
+  Payload's image sizes are now an option; resizing in the browser before the
+  upload is what generated covers already do. Those are unaffected:
   they are rendered into a fixed box by `lib/client/coverImages.ts`.
 
 ### Monetization
@@ -216,28 +219,25 @@ No dark patterns.
   access rules, routes and moderation. Re-estimate before scheduling.
 - **Automated X anti-explicit-content worker** (NR-21) — secondary to the core
   mission per `CLAUDE.md`'s Core Mission section. Standalone service.
-- **Chinese full-text search** — on D1 (SQLite) this means FTS5. Its built-in
-  tokenizers will not segment Chinese usefully: `unicode61` treats a run of Han
-  characters as one token, so only whole-field matches work. The practical
-  options are the `trigram` tokenizer, which works without segmentation at some
-  index cost, or segmenting as the book is written and storing a
-  space-delimited field. Custom tokenizers such as `pg_jieba`/`zhparser` are not
-  available — those were the Postgres answer, and this needs a different one.
+- **Chinese full-text search** — back on Postgres, so `pg_trgm` works without
+  segmentation at some index cost. `zhparser`/`pg_jieba` would segment properly
+  but need an extension in kj's Postgres image, which NobleSee does not own;
+  segmenting as the book is written and storing a space-delimited field avoids
+  that.
 
 ### Infrastructure
 
-- **Kubernetes manifests** (NR-24) — no longer urgent. The whole application is
-  one Worker and Compose is retired; revisit only if something grows back out
-  of it that needs orchestrating.
+- **Kubernetes manifests** (NR-24) — no longer urgent. The application is one
+  Compose stack on mini2; revisit only if something grows out of it that needs
+  orchestrating.
 
-## Closed by the Workers port
+## Closed
 
-- **Hosting target** (NR-28) and **public HTTPS** (NR-29) — these were blocked
-  on outbound TCP/UDP 7844 being filtered upstream of this host, so the
-  Cloudflare Tunnel could not connect and the site returned error 1033. Running
-  the application as a Worker removes the tunnel from the architecture
-  entirely, so the blocker no longer applies at all: there is no longer a
-  second tier to expose.
+- **Hosting target** (NR-28) and **public HTTPS** (NR-29) — first blocked on
+  outbound TCP/UDP 7844 being filtered upstream of the original host, so a
+  Cloudflare Tunnel could not connect; the Workers port sidestepped the tunnel.
+  Since 2026-12-06 the site is back behind a tunnel, from mini2, whose network
+  does not filter 7844.
 - **Redis** (NR-23) — was to back the conversion job queue. The book's own state
   is the queue (`docs/PIPELINE.md`), so there is no Redis to run and no queue
   service in its place.
