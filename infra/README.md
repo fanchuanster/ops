@@ -281,9 +281,8 @@ Two loose ends outside Terraform's reach:
   cd apps/web && ./cf npx wrangler secret delete GOOGLE_SERVICE_ACCOUNT_KEY
   ```
 
-- The pre-move state object, `s3://noblesee/tf/terraform.tfstate`, still sits
-  in the artifacts bucket, where the app's token can read it, until it is
-  deleted by hand. It and older state versions contain the service-account
-  key as it was written. It is revoked, not redacted — which is the usual
+- The pre-move state object, `s3://noblesee/tf/terraform.tfstate`, was deleted
+  on 2026-12-06. State versions written before that contained the
+  service-account key as it was written; it is revoked, not redacted. It is revoked, not redacted — which is the usual
   outcome for a credential that has ever been in Terraform state, and the
   reason state lives in the private bucket.
