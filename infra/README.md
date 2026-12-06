@@ -118,40 +118,24 @@ yourself.
 
 ### Serving from mini2
 
-The tunnel, its ingress and the app's R2 token exist from the first apply;
-whether the public hostname points at them is a switch. Copy the outputs into
-`apps/web/mini2/.env` on the machine you deploy from:
+books.noblesee.com is a CNAME to the tunnel (`tunnel.tf`); cloudflared on
+mini2 dials out to it. Copy the outputs into `apps/web/mini2/.env` on the
+machine you deploy from:
 
 ```bash
 ./infra/tf output -raw tunnel_token       # TUNNEL_TOKEN
 ./infra/tf output -json app_r2_env        # the four R2_* lines
 ```
 
-To rehearse before cutover, route a spare hostname to mini2 and set
-`NEXT_PUBLIC_SERVER_URL` to it while rehearsing:
+To try a change on a spare hostname first, route it to mini2 as well:
 
 ```bash
 ./infra/tf apply -var rehearsal_hostname=mini2-books.noblesee.com
 ```
 
-The cutover is **two applies, never one**. The Worker's custom domain and the
-tunnel's CNAME claim the same hostname, and Terraform does not order the
-destroy of one resource before the create of an unrelated other, so a single
-apply can fail on a record that already exists. A validation refuses
-`serve_from_mini2 = true` while `worker_deployed` is still true:
-
-```bash
-./infra/tf apply -var worker_deployed=false                          # Worker detached; site down
-./infra/tf apply -var worker_deployed=false -var serve_from_mini2=true   # tunnel CNAME; site back
-```
-
-Record both values in `terraform.tfvars` afterwards. Rolling back is the same
-two steps in reverse.
-
-`worker_deployed` also drives the Worker's cron and its workers.dev address
-(`worker.tf`), so the first apply silences the old Worker completely and a
-rollback brings all three back. Done on 2026-12-06 between 02:02:55 and
-02:04:42 UTC; the final D1 export is `noblesee/backups/d1/d1-final-20261206T0203Z.sql`.
+The site moved here from a Worker on 2026-12-06, between 02:02:55 and
+02:04:42 UTC. The Worker was deleted the same day, so there is no rollback
+to it; the final D1 export is `noblesee/backups/d1/d1-final-20261206T0203Z.sql`.
 
 The app's R2 token is scoped to the artifacts bucket. Terraform state lives in
 a separate bucket (see State), so the application cannot read it.
@@ -159,26 +143,6 @@ a separate bucket (see State), so the application cannot read it.
 Cache rules cache only `/_next/static/*`, whose names carry a content hash,
 and bypass everything else. Pages and covers are answered per viewer and must
 never be cached by URL.
-
-### Ordering: the Worker must exist before the domain attaches to it
-
-A custom domain cannot point at a Worker that has not been deployed, so the
-first run is three steps:
-
-```bash
-./infra/tf apply                                 # 1. bucket, D1, DNS
-cd apps/web && npx wrangler deploy               # 2. the Worker itself
-./infra/tf apply -var worker_deployed=true       # 3. attach the domain
-```
-
-Set `worker_deployed = true` in `terraform.tfvars` afterwards; it is only
-false for the initial bootstrap.
-
-Wire the Worker's bindings from Terraform rather than by hand:
-
-```bash
-./infra/tf output -json wrangler_bindings
-```
 
 ## Decisions worth knowing
 

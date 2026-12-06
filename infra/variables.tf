@@ -67,17 +67,6 @@ variable "mail_forward_to" {
   type        = string
 }
 
-variable "serve_from_mini2" {
-  description = "Point the public hostname at the mini2 tunnel instead of the Worker. Flip only after worker_deployed is false, in a separate apply (tunnel.tf)."
-  type        = bool
-  default     = false
-
-  validation {
-    condition     = !(var.serve_from_mini2 && var.worker_deployed)
-    error_message = "serve_from_mini2 needs worker_deployed = false, applied first: both claim the same hostname."
-  }
-}
-
 variable "rehearsal_hostname" {
   description = "Optional extra hostname routed to mini2 for rehearsing before cutover, e.g. mini2-books.noblesee.com. Empty for none."
   type        = string

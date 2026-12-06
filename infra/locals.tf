@@ -6,7 +6,6 @@ locals {
 
   bucket_name = "noblesee${local.suffix}"
   d1_name     = "noblesee${local.suffix}"
-  worker_name = "noblesee${local.suffix}"
 
   # The site lives on books.<domain>; the apex serves nothing.
   hostname = var.environment == "production" ? "books.${var.domain}" : "${var.environment}-books.${var.domain}"

@@ -8,12 +8,9 @@
  * a machine at home. `app:3000` is the compose service name on the
  * stack's own network.
  *
- * The cutover is two applies, never one. The Worker custom domain and the
- * tunnel CNAME claim the same hostname, and Terraform does not order the
- * destroy of one resource before the create of another unrelated one:
- *
- *   1. worker_deployed  = false   (detaches the Worker; the site is down)
- *   2. serve_from_mini2 = true    (creates the CNAME; the site is back)
+ * books.<domain> moved here from a Worker on 2026-12-06; the Worker and
+ * its switches are gone. rehearsal_hostname adds a second hostname for
+ * trying a change before it reaches the real one.
  */
 
 resource "cloudflare_zero_trust_tunnel_cloudflared" "site" {
@@ -24,7 +21,7 @@ resource "cloudflare_zero_trust_tunnel_cloudflared" "site" {
 
 locals {
   tunnel_hostnames = compact([
-    var.serve_from_mini2 ? local.hostname : "",
+    local.hostname,
     var.rehearsal_hostname,
   ])
 }
