@@ -77,3 +77,12 @@ got trimmed, rerun with `ytb process <name> --kind nature`.
   bite"). Don't retry.
 - Relay `YouTube API 403 quotaExceeded` as a quota limit that resets at
   midnight Pacific.
+- **A playlist holds each video once.** An entry is only a pointer to a
+  video, so a second entry is a duplicate with the same title and stats.
+  `add_to_playlist` skips a video that is already there. After any
+  playlist change, list the playlist's entries and check for repeats. To fix one, delete
+  the extra entry by its playlist-item id. `playlist-remove` takes out every
+  entry for the video, so use it only to remove the video entirely.
+- A playlist add that 404s right after an upload is usually YouTube not yet
+  knowing the new video. Retry with `playlist-add` a minute later before
+  suspecting the playlist.

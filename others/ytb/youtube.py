@@ -146,7 +146,13 @@ class YouTube:
         body = {"snippet": {"title": title, "description": description}, "status": {"privacyStatus": privacy}}
         return self.api.playlists().insert(part="snippet,status", body=body).execute()["id"]
 
+    def in_playlist(self, playlist_id: str, video_id: str) -> bool:
+        request = self.api.playlistItems().list(part="id", playlistId=playlist_id, videoId=video_id, maxResults=1)
+        return bool(request.execute()["items"])
+
     def add_to_playlist(self, playlist_id: str, video_id: str) -> None:
+        if self.in_playlist(playlist_id, video_id):
+            return
         body = {"snippet": {"playlistId": playlist_id, "resourceId": {"kind": "youtube#video", "videoId": video_id}}}
         self.api.playlistItems().insert(part="snippet", body=body).execute()
 
