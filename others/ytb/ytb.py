@@ -10,7 +10,7 @@ from googleapiclient.errors import HttpError
 from listing import DEFAULT_PRIVACY, PRIVACY, InvalidListing, edited_tags, listing_changes, listing_row, parse_publish_at
 from media import MediaFailed
 from pipeline import InvalidEdit
-from studio import KINDS, NotPublishable, adopt, import_recordings, list_music, process, publish, queue, render, send_to_phone
+from studio import KINDS, NotPublishable, adopt, import_recordings, list_music, process, publish, queue, render, send_to_phone, sync_music
 from youtube import NotAuthorized, YouTube, authorize, stored_credentials
 
 logger = logging.getLogger("ytb")
@@ -257,6 +257,12 @@ def run_music(args: argparse.Namespace) -> None:
     list_music(WORK_DIR)
 
 
+def run_music_sync(youtube: YouTube, args: argparse.Namespace) -> None:
+    code = sync_music(youtube, WORK_DIR)
+    if code:
+        sys.exit(code)
+
+
 def run_adopt(youtube: YouTube, args: argparse.Namespace) -> None:
     adopt(youtube, WORK_DIR, args.target, args.video_id, args.yes)
 
@@ -379,6 +385,8 @@ def parse_args() -> argparse.Namespace:
     rendering.set_defaults(handler=run_render, needs_api=False)
 
     commands.add_parser("music", help=f"tracks in {WORK_DIR}/music, by mood folder").set_defaults(handler=run_music, needs_api=False)
+
+    commands.add_parser("music-sync", help=f"download the channel's starred Audio Library tracks into {WORK_DIR}/music/<mood>/").set_defaults(handler=run_music_sync)
 
     commands.add_parser("queue", help="what is in inbox, ready and uploaded").set_defaults(handler=run_queue, needs_api=False)
 

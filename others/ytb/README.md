@@ -56,6 +56,15 @@ playlists. This project is separate from NobleSee: its rules don't apply here.
   about 1 unit each. Uploads cost by far the most, so a handful of uploads a day
   is the practical limit. Your current usage is on the API's Quotas page in the
   console.
+- **The Audio Library has no API.** `music-sync` drives YouTube Studio in a
+  Chrome window of its own (`audiolib.mjs`, profile
+  `~/.cache/claude-chrome-youtube`, debugging port 9334), signed in once by
+  hand: Google refuses sign-in in a browser an automation framework started,
+  so Chrome is launched normally and attached to. Stars belong to a channel,
+  so that profile must be signed in to the account owning the channel `auth`
+  authorised; exit 3 means sign in there, exit 4 means switch account. A
+  track is filed under its Library mood, lower-cased, and one already present
+  under any mood folder is not downloaded again.
 - **The API cannot do everything Studio does.** End screens, cards, chapters
   beyond what the description timestamps give, monetisation, and Shorts-specific
   settings are Studio-only.
@@ -86,6 +95,7 @@ Install once: `brew install ffmpeg whisper-cpp`. Then put
 
 ```bash
 ytb music                     # Audio Library tracks in ~/Movies/Youtube/music/<mood>/
+ytb music-sync                # download the channel's starred Audio Library tracks there
 ytb render <slug>             # rebuild video.mp4 from edit.json (texts, music)
 ytb import                    # move ~/Downloads/Weixin* into the inbox as wechat-<HHMMSS>.mp4
 ytb process [name ...] [--kind talk|nature|screen]

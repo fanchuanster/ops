@@ -1,6 +1,7 @@
 import json
 import logging
 import shutil
+import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -39,6 +40,7 @@ DEFAULT_THUMBNAIL = 3
 DONE = "done"
 PHONE_DIR = Path.home() / "Library" / "Mobile Documents" / "com~apple~CloudDocs" / "YouTube"
 MUSIC_SUFFIXES = (".mp3", ".m4a", ".wav", ".aac", ".flac", ".ogg")
+AUDIOLIB = Path(__file__).resolve().parent / "audiolib.mjs"
 
 
 class NotPublishable(RuntimeError):
@@ -206,6 +208,12 @@ def list_music(root: Path) -> None:
     for track in tracks:
         attribution = " (needs attribution)" if track.with_suffix(".txt").exists() else ""
         logger.info("%-60s %5.0fs%s", str(track.relative_to(library)), media.duration(track), attribution)
+
+
+def sync_music(youtube: YouTube, root: Path) -> int:
+    channel = youtube.channel()["id"]
+    library = folders(root)["music"]
+    return subprocess.run(["node", str(AUDIOLIB), "--channel", channel, "--music", str(library)]).returncode
 
 
 def music_file(root: Path, edit: dict) -> Path | None:
