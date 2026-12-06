@@ -11,16 +11,6 @@ output "r2_bucket_name" {
   value       = cloudflare_r2_bucket.artifacts.name
 }
 
-output "d1_database_id" {
-  description = "D1 database id, required by the Worker's D1 binding."
-  value       = cloudflare_d1_database.app.id
-}
-
-output "d1_database_name" {
-  description = "D1 database name, for `wrangler d1` commands."
-  value       = cloudflare_d1_database.app.name
-}
-
 output "hostname" {
   description = "Public hostname the site is served on."
   value       = local.hostname

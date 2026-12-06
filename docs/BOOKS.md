@@ -67,9 +67,10 @@ uploader called it and `cover.jpg` is not a secret.
 has the file open — the uploader's, between the upload finishing and the
 draft page loading, or an editor's, reading the source back for a book
 already in the library. The renderers are dynamically imported, so a
-reader who never uploads downloads neither. The Worker was never a
-candidate: a PDF renderer is a megabyte of JavaScript against a bundle
-near its limit, and rasterizing is CPU-shaped work.
+reader who never uploads downloads neither. The server was never a
+candidate: on Workers a PDF renderer was a megabyte against a bundle near
+its limit, and on mini2 rasterizing is still CPU-shaped work on a small
+shared machine.
 
 Two costs. There is **no DOCX renderer in a browser**, so a book whose
 only artifact is a master has no cover until a PDF exists. And making a

@@ -35,16 +35,13 @@ locals {
     account_api_tokens_read = "eb56a6953c034b9d97dd838155666f06"
     account_settings_read   = "c1fde68c7bcc44588cbb6ddbc16d6480"
     cloudflare_tunnel_write = "c07321b023e944ff818fec44d8203567"
-    d1_write                = "09b2857d1c31407795e75e3fed8617a1"
     r2_storage_write        = "bf7481a1826f439697cb59a20b22293e"
-    workers_scripts_write   = "e086da7e2179491d91ee5f35b3ca210a"
   }
 
   deployer_zone_permissions = {
     cache_settings_write        = "9ff81cbbe65c400b97d92c3c1033cab6"
     dns_write                   = "4755a26eedb94da69e1066d98aa820be"
     dynamic_url_redirects_write = "74e1036f577a48528b78d2413b40538d"
-    workers_routes_write        = "28f4b596e7d643029c524985477ae49a"
     zone_read                   = "c8fed203ed3043cba015a93ad1616f1f"
   }
 }
