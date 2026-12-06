@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import { siteUrl } from '../../../../../lib/siteUrl'
 
 import { SIGN_IN_REFUSAL_MESSAGES, verifyGoogleClaims } from '../../../../../domain/googleIdentity'
 import { safeNext } from '../../../../../lib/auth'
@@ -29,13 +30,13 @@ function fail(origin: string, message: string) {
   const url = new URL('/login', origin)
   url.searchParams.set('error', message)
   const response = NextResponse.redirect(url)
-  expireRoundTripCookies(response, url.protocol === 'https:')
+  expireRoundTripCookies(response, origin.startsWith('https:'))
   return response
 }
 
 export async function GET(request: Request) {
   const url = new URL(request.url)
-  const origin = url.origin
+  const origin = siteUrl()
 
   const oauth = googleOAuthConfig(origin)
   if (!oauth) return fail(origin, 'Google sign-in is not configured.')
@@ -97,7 +98,7 @@ export async function GET(request: Request) {
 
   const response = handOff(new URL(next, origin).toString())
   response.headers.append('Set-Cookie', session.cookie)
-  expireRoundTripCookies(response, url.protocol === 'https:')
+  expireRoundTripCookies(response, origin.startsWith('https:'))
   return response
 }
 

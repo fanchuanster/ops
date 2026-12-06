@@ -81,14 +81,15 @@ fraction of the short side, default 0.065). Each text fades in and out.
 
 ## 3. Music from the Audio Library, matched to the content
 
-- **Where tracks come from.** The owner downloads tracks they like from the
-  YouTube Audio Library into `~/Movies/Youtube/music/<mood>/`. The mood folders
-  are happy, calm, funny, bright, dramatic, inspirational, romantic, sad and
-  dark, matching the Library's moods. If a track needs attribution, its credit
-  text goes in a `.txt` with the same name. `ytb music` lists the tracks with
-  their durations and attribution flags.
+- **Where tracks come from.** The owner stars tracks in the YouTube Audio
+  Library, and `ytb music-sync` downloads every starred track into
+  `~/Movies/Youtube/music/<mood>/`, the folder named after the Library's own
+  mood: angry, bright, calm, dark, dramatic, funky, happy, inspirational,
+  romantic or sad. A track that needs attribution gets its credit text in a
+  `.txt` with the same name. `ytb music` lists the tracks with their durations
+  and attribution flags.
 - **Pick by content:**
-  - A squirrel's antics or a clumsy animal: funny or happy.
+  - A squirrel's antics or a clumsy animal: funky or happy.
   - Scenery, a sunset or snow: calm or inspirational.
   - A walk around town: bright.
   - A talk: calm or bright, quiet, sitting under the voice.
@@ -97,14 +98,16 @@ fraction of the short side, default 0.065). Each text fades in and out.
     `"start"` to skip a slow intro. Don't reuse the track from the last few
     uploads when another fits.
 - **If no track fits, or the folder is empty,** say which mood is missing, and
-  ask the owner to star and download one. Don't publish without music unless the
-  owner agrees.
-- **Copyright:** never use music from outside that folder. Commercial songs
-  bring Content ID claims, and the platform's licensed sounds can't be added
-  through the API.
+  ask the owner to star one, then run `ytb music-sync`. Don't publish
+  without music unless the owner agrees.
+- **Copyright:** never mix music from outside that folder into a video.
+  Commercial songs bring Content ID claims, and the platform's licensed sounds
+  can't be added through the API. Never download audio from someone else's
+  video, even one the owner likes; record its sound in `app-sounds.md`
+  instead (below).
 
 ```json
-"music": {"track": "funny/Some Track.mp3", "start": 0, "volume": 1.0},
+"music": {"track": "funky/Some Track.mp3", "start": 0, "volume": 1.0},
 "originalVolume": 0.6
 ```
 
@@ -135,8 +138,12 @@ sound, so in that case:
      iCloud Drive → YouTube → `<slug>.mp4`, then tap **Share → Save Video**.
      In the YouTube app, tap **+ → Short**, pick that video (the newest in
      Recents), and tap **Add sound**. Search for a sound that fits by the
-     music rules above. You can't hear songs, so choose by title, genre and
-     mood tags, and say so. Stop before the final upload tap: show the owner
+     music rules above, preferring the owner's list in
+     `~/Movies/Youtube/app-sounds.md`: a sound heard on a Short they linked
+     is added from that Short (sound name → **Use this sound**), the others by
+     searching the title. You can't hear songs, so choose by title, genre and
+     mood tags, and say so. When the owner sends a Short whose sound they like,
+     read its sound credit from the page and add a row to that file. Stop before the final upload tap: show the owner
      the screen and the chosen sound, and tap upload only after they say yes.
    - **Without it,** the owner does those taps on the phone. The title
      doesn't matter.

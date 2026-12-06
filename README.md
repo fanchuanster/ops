@@ -129,6 +129,28 @@ docker --context mini2 compose run --rm migrate npm run requeue-covers
 
 Every script prints the database it is about to change before doing anything.
 
+### Copying D1 into Postgres (the 2026-12 cutover)
+
+A one-off for leaving D1, run against a **freshly migrated** database. It
+reads a SQLite file loaded from a D1 export and writes through Payload's
+database adapters, below hooks: ids, timestamps and every reader's password
+hash survive, and no ledger entry or email fires twice.
+
+```bash
+npx wrangler@4 d1 export noblesee --remote --output d1-YYYY-MM-DD.sql
+sqlite3 d1-YYYY-MM-DD.sqlite < d1-YYYY-MM-DD.sql
+
+cd apps/web
+DATABASE_URL=... D1_SQLITE_FILE=/path/d1-YYYY-MM-DD.sqlite npx payload run scripts/copy-d1-to-postgres.ts
+```
+
+It refuses a target that already has readers, then copies, resets sequences
+and compares every document field by field, plus each reader's credits,
+password hash and ledger total. Any difference exits non-zero with the list.
+`COPY_VERIFY_ONLY=1` re-runs just the comparison, for a last check before the
+DNS switch. The export holds readers' personal data: keep it out of the
+repository and delete it after the rollback window.
+
 ### Creating an administrator
 
 Payload shows its "create first user" screen only while the users table is

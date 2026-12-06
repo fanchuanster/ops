@@ -1,7 +1,11 @@
 # NobleSee infrastructure
 
 Terraform for the Cloudflare resources the site runs on: the R2 artifact
-bucket, the D1 database, DNS, and the Worker's attachment to the domain.
+bucket, DNS, the tunnel that serves the site from mini2, its cache rules and
+the application's bucket-scoped R2 token. Until the move to mini2 is torn
+down (openspec change `move-books-to-mini2`) it also still holds the D1
+database and the Worker's attachment to the domain, kept as the rollback
+target.
 
 ## What Terraform does and does not own
 
@@ -14,23 +18,44 @@ drift on the next `terraform plan`, with Terraform trying to roll the code
 back to whatever it last saw. Splitting on the code/infra line stops the two
 tools fighting over one resource.
 
-## Required token permissions
+## Credentials
 
-NobleSee keeps a **single** Cloudflare token: `CLOUDFLARE_API_TOKEN` in `.env`,
-which is the name the provider reads. `infra/tf` loads it for you. The token is
-never a Terraform variable, so it stays out of `.tfvars` and out of state.
+Terraform runs with three credentials from the repo-root `.env`, and issues two
+of them itself (`tokens.tf`):
 
-The token needs:
+| `.env` name | What it is | Made by |
+| --- | --- | --- |
+| `CLOUDFLARE_API_TOKEN` | `noblesee-terraform`, the deployer: everything below | Terraform |
+| `CLOUDFLARE_S3_*` | `noblesee-terraform-state`: read and write on the state bucket only | Terraform |
+| `CLOUDFLARE_TOKEN_ADMIN_API_TOKEN` | A user-owned token with Account API Tokens — Edit | the dashboard |
 
-| Scope   | Permission          | Used for                                 |
-| ------- | ------------------- | ---------------------------------------- |
-| Account | Workers R2 Storage — Edit | the artifact bucket, CORS, lifecycle |
-| Account | D1 — Edit           | the application database                 |
-| Account | Workers Scripts — Edit | `wrangler deploy`, custom domain       |
-| Zone    | DNS — Edit          | the mail records                         |
+Fill them from `./infra/tf output -json terraform_env` after an apply.
+
+**Why a third, dashboard-made token.** Cloudflare refuses to let a token that
+another token created manage tokens ("sub-token is not allowed to have
+permissions to manage other tokens"). So the deployer can only *read* tokens,
+which is all a plan needs, and every `cloudflare_account_token` here goes
+through the `token_admin` provider, which uses the user-owned token. Only an
+apply that creates or changes a token needs it. It is also the way back in if
+the deployer is ever lost: put it in `CLOUDFLARE_API_TOKEN` as well and apply.
+
+**What the deployer holds** is the `deployer_*_permissions` maps in `tokens.tf`.
+Granting it something is a reviewed one-line diff and an apply with the admin
+token present, never a dashboard edit. `./infra/check-token` probes them.
+
+The provider token is never a Terraform variable, so it stays out of `.tfvars`
+and state. The token values Terraform *issues* are in state, which is why state
+has a bucket of its own.
+
+### The bootstrap token (dashboard-made)
+
+`CLOUDFLARE_TOKEN_ADMIN_API_TOKEN` is the one credential made by hand. It needs
+Account API Tokens — Edit, and was the only token before 2026-12-05, so it
+still carries the older permissions too. Trim it to Account API Tokens — Edit
+if you like; nothing else uses them.
 
 Editing a Cloudflare token **replaces** its permission list rather than adding
-to it, so granting one permission can silently revoke another. Set all four in
+to it, so granting one permission can silently revoke another. Set them all in
 a single edit.
 
 **D1 only appears if the token is scoped to one specific account.** With
@@ -91,6 +116,50 @@ the provider's own error in that case is an unexplained authentication
 failure. Bare `terraform -chdir=infra` works too if you export the token
 yourself.
 
+### Serving from mini2
+
+The tunnel, its ingress and the app's R2 token exist from the first apply;
+whether the public hostname points at them is a switch. Copy the outputs into
+`apps/web/mini2/.env` on the machine you deploy from:
+
+```bash
+./infra/tf output -raw tunnel_token       # TUNNEL_TOKEN
+./infra/tf output -json app_r2_env        # the four R2_* lines
+```
+
+To rehearse before cutover, route a spare hostname to mini2 and set
+`NEXT_PUBLIC_SERVER_URL` to it while rehearsing:
+
+```bash
+./infra/tf apply -var rehearsal_hostname=mini2-books.noblesee.com
+```
+
+The cutover is **two applies, never one**. The Worker's custom domain and the
+tunnel's CNAME claim the same hostname, and Terraform does not order the
+destroy of one resource before the create of an unrelated other, so a single
+apply can fail on a record that already exists. A validation refuses
+`serve_from_mini2 = true` while `worker_deployed` is still true:
+
+```bash
+./infra/tf apply -var worker_deployed=false                          # Worker detached; site down
+./infra/tf apply -var worker_deployed=false -var serve_from_mini2=true   # tunnel CNAME; site back
+```
+
+Record both values in `terraform.tfvars` afterwards. Rolling back is the same
+two steps in reverse.
+
+`worker_deployed` also drives the Worker's cron and its workers.dev address
+(`worker.tf`), so the first apply silences the old Worker completely and a
+rollback brings all three back. Done on 2026-12-06 between 02:02:55 and
+02:04:42 UTC; the final D1 export is `noblesee/backups/d1/d1-final-20261206T0203Z.sql`.
+
+The app's R2 token is scoped to the artifacts bucket. Terraform state lives in
+a separate bucket (see State), so the application cannot read it.
+
+Cache rules cache only `/_next/static/*`, whose names carry a content hash,
+and bypass everything else. Pages and covers are answered per viewer and must
+never be cached by URL.
+
 ### Ordering: the Worker must exist before the domain attaches to it
 
 A custom domain cannot point at a Worker that has not been deployed, so the
@@ -141,7 +210,10 @@ let the download limit under-count.
 
 ## State
 
-In R2, at `s3://noblesee/tf/terraform.tfstate` — see `backend.tf`. R2 speaks
+In R2, at `s3://noblesee-tfstate/tf/terraform.tfstate` — see `backend.tf` and
+`state.tf`. Only the `noblesee-terraform-state` token can read that bucket; it
+moved there from the artifacts bucket on 2026-12-05, when the app gained an R2
+credential of its own. R2 speaks
 the S3 API, so the stock `s3` backend drives it with the AWS-specific checks
 turned off; `skip_s3_checksum` is the one you cannot omit, since Terraform
 otherwise sends integrity headers R2 rejects with an opaque 400.
@@ -159,10 +231,10 @@ State has held secret material — the Document AI service account key among
 it, until that key was destroyed on 2026-08-19 — so any local remnant
 (`terraform.tfstate.backup`) stays git-ignored.
 
-One hazard worth knowing: the state bucket is the artifacts bucket, which this
-same configuration manages. `terraform destroy` would therefore delete the
-bucket holding the state describing what it is deleting. Remove resources
-individually rather than destroying wholesale.
+This configuration manages the bucket holding its own state, and the two
+tokens it runs with. All three carry `prevent_destroy`, so `terraform destroy`
+stops at a plan error rather than deleting them. Remove resources individually
+rather than destroying wholesale.
 
 ## Known drift
 
@@ -209,7 +281,9 @@ Two loose ends outside Terraform's reach:
   cd apps/web && ./cf npx wrangler secret delete GOOGLE_SERVICE_ACCOUNT_KEY
   ```
 
-- Old state versions in R2 under `tf/` still contain the service-account
+- The pre-move state object, `s3://noblesee/tf/terraform.tfstate`, still sits
+  in the artifacts bucket, where the app's token can read it, until it is
+  deleted by hand. It and older state versions contain the service-account
   key as it was written. It is revoked, not redacted — which is the usual
   outcome for a credential that has ever been in Terraform state, and the
   reason state lives in the private bucket.
