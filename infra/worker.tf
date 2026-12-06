@@ -41,3 +41,24 @@ resource "cloudflare_workers_custom_domain" "site" {
   # `environment` is deprecated in provider v5 and deliberately omitted;
   # Worker environments are expressed in wrangler.jsonc instead.
 }
+
+/*
+ * The Worker stays deployed through the rollback window after the move to
+ * mini2 but must not act: its cron would advance conversions in D1 and
+ * write the same R2 keys as mini2, and its workers.dev address would take
+ * writes D1 no longer owns. Both follow worker_deployed, so detaching the
+ * Worker silences it and a rollback (worker_deployed = true) restores the
+ * domain, the cron and workers.dev together.
+ */
+resource "cloudflare_workers_cron_trigger" "site" {
+  account_id  = var.account_id
+  script_name = local.worker_name
+  schedules   = var.worker_deployed ? [{ cron = "* * * * *" }] : []
+}
+
+resource "cloudflare_workers_script_subdomain" "site" {
+  account_id       = var.account_id
+  script_name      = local.worker_name
+  enabled          = var.worker_deployed
+  previews_enabled = var.worker_deployed
+}

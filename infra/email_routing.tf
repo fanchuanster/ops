@@ -22,6 +22,7 @@ locals {
 }
 
 resource "cloudflare_account_token" "mail" {
+  provider   = cloudflare.token_admin
   account_id = var.account_id
   name       = "noblesee-mail-routing"
 

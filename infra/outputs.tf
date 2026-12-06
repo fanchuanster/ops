@@ -69,3 +69,14 @@ output "app_r2_env" {
     R2_SECRET_ACCESS_KEY = sha256(cloudflare_account_token.app_storage.value)
   }
 }
+
+output "terraform_env" {
+  description = "The CLOUDFLARE_API_TOKEN and CLOUDFLARE_S3_* lines for the repo-root .env. Print with: ./infra/tf output -json terraform_env"
+  sensitive   = true
+  value = {
+    CLOUDFLARE_API_TOKEN            = cloudflare_account_token.deployer.value
+    CLOUDFLARE_S3_ACCESS_KEY_ID     = cloudflare_account_token.state_backend.id
+    CLOUDFLARE_S3_SECRET_ACCESS_KEY = sha256(cloudflare_account_token.state_backend.value)
+    CLOUDFLARE_S3_ENDPOINTS         = "https://${var.account_id}.r2.cloudflarestorage.com"
+  }
+}

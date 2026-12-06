@@ -86,10 +86,8 @@ resource "cloudflare_r2_bucket_lifecycle" "artifacts" {
  * token's id, the secret is the SHA-256 of the token's value. Both are
  * outputs below, marked sensitive, to be copied into apps/web/mini2/.env.
  *
- * Known gap: Terraform state lives in this same bucket under tf/
- * (backend.tf), and a bucket-scoped token cannot be narrowed to a prefix.
- * The application can therefore read the state file. Moving state to its
- * own bucket closes that and is tracked as follow-up work.
+ * Terraform state is in a bucket of its own (state.tf), out of this
+ * token's reach.
  */
 locals {
   r2_bucket_item_read  = "6a018a9f2fc74eb6b293b0c548f38b39"
@@ -97,6 +95,7 @@ locals {
 }
 
 resource "cloudflare_account_token" "app_storage" {
+  provider   = cloudflare.token_admin
   account_id = var.account_id
   name       = "noblesee${local.suffix}-app-storage"
   policies = [{
