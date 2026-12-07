@@ -1,7 +1,6 @@
 'use server'
 
 import config from '@payload-config'
-import { getCloudflareContext } from '@opennextjs/cloudflare'
 import { revalidatePath } from 'next/cache'
 import { getPayload } from 'payload'
 
@@ -15,6 +14,7 @@ import {
   windowEndsAt,
 } from '../../../domain/creditPurchases'
 import { getCurrentUser } from '../../../lib/auth'
+import { serverEnv } from '../../../lib/env'
 import { findPurchaseByOrder, settleFromProvider } from '../../../lib/creditPurchases'
 import { logError } from '../../../lib/logError'
 import {
@@ -42,10 +42,7 @@ export type QuoteState = { payAmount?: string; minUsd?: number | null; error?: s
 export type CheckState = { status: 'pending' | 'paid' | 'failed' | 'expired'; balance?: number }
 
 async function providerConfig() {
-  const { env } = await getCloudflareContext({ async: true })
-  return nowPaymentsConfig(
-    env as { NOWPAYMENTS_API_KEY?: string; NOWPAYMENTS_IPN_SECRET?: string },
-  )
+  return nowPaymentsConfig(serverEnv())
 }
 
 export async function quotePurchase(credits: unknown, coin: unknown): Promise<QuoteState> {

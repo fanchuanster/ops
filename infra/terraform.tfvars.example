@@ -31,3 +31,5 @@ worker_deployed = false
 #   { name = "resend._domainkey", type = "TXT", content = "p=MIGfMA0GCSq..." },
 # ]
 email_dns_records = []
+
+mail_forward_to = "owner@example.com"

@@ -1,4 +1,3 @@
-import { getCloudflareContext } from '@opennextjs/cloudflare'
 import type { Payload } from 'payload'
 
 import {
@@ -45,13 +44,13 @@ import {
   startExport,
   uploadAsset,
 } from './adobe/client'
+import { serverEnv } from './env'
 import { artifactBytes, copyObject, objectBucket } from './storage'
 import { logError } from './logError'
 
 export async function adobeConfig(): Promise<AdobeCredentials | null> {
   try {
-    const { env } = await getCloudflareContext({ async: true })
-    const e = env as unknown as Record<string, string | undefined>
+    const e = serverEnv()
 
     const clientId = e.ADOBE_CLIENT_ID || e.ADOBE_API_KEY
     const clientSecret = e.ADOBE_CLIENT_SECRET

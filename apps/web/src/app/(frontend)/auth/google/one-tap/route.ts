@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import { siteUrl } from '../../../../../lib/siteUrl'
 
 import { SIGN_IN_REFUSAL_MESSAGES, verifyGoogleClaims } from '../../../../../domain/googleIdentity'
 import { getCurrentUser, safeNext } from '../../../../../lib/auth'
@@ -11,9 +12,9 @@ export const dynamic = 'force-dynamic'
 
 const ONE_TAP_NONCE_COOKIE = 'ns-google-onetap-nonce'
 
-export async function GET(request: Request) {
-  const url = new URL(request.url)
-  const config = googleOAuthConfig(url.origin)
+export async function GET() {
+  const origin = siteUrl()
+  const config = googleOAuthConfig(origin)
   if (!config) return NextResponse.json({ enabled: false })
 
   if (await getCurrentUser()) return NextResponse.json({ enabled: false })
@@ -22,7 +23,7 @@ export async function GET(request: Request) {
   const response = NextResponse.json({ enabled: true, clientId: config.clientId, nonce })
   response.cookies.set(ONE_TAP_NONCE_COOKIE, nonce, {
     httpOnly: true,
-    secure: url.protocol === 'https:',
+    secure: origin.startsWith('https:'),
     sameSite: 'lax',
     path: '/',
     maxAge: OAUTH_COOKIE_MAX_AGE,
@@ -36,8 +37,7 @@ function refuse(reason: string, message: string, status: number) {
 }
 
 export async function POST(request: Request) {
-  const url = new URL(request.url)
-  const origin = url.origin
+  const origin = siteUrl()
 
   const config = googleOAuthConfig(origin)
   if (!config) return refuse('not_configured', 'Not configured.', 404)
@@ -111,7 +111,7 @@ export async function POST(request: Request) {
   response.headers.append(
     'Set-Cookie',
     `${ONE_TAP_NONCE_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax${
-      url.protocol === 'https:' ? '; Secure' : ''
+      origin.startsWith('https:') ? '; Secure' : ''
     }`,
   )
   return response

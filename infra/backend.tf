@@ -15,20 +15,15 @@
  * without those exported will fail to initialise, which is the intended
  * failure: it cannot silently fall back to a local state file.
  *
- * The bucket is the artifacts bucket, which THIS configuration manages.
- * That circularity is survivable but has one sharp edge: `terraform
- * destroy` would delete the bucket holding the state that describes what
- * it is deleting. Never destroy this configuration wholesale; remove
- * resources individually if it ever comes to that.
- *
- * The tf/ prefix is deliberately outside books/ and conversion/. The
- * lifecycle rules in r2.tf sweep conversion/ on a 30-day clock, and an
- * expired state file is an unrecoverable loss rather than an
- * inconvenience.
+ * The bucket is noblesee-tfstate (state.tf), which only the
+ * noblesee-terraform-state token can read. State holds every token this
+ * configuration issues, so it must not share a bucket with anything a
+ * less trusted credential can read; it lived in the artifacts bucket
+ * until the app got an R2 key of its own.
  */
 terraform {
   backend "s3" {
-    bucket = "noblesee"
+    bucket = "noblesee-tfstate"
     key    = "tf/terraform.tfstate"
 
     # R2 is single-region per bucket and ignores this, but the backend

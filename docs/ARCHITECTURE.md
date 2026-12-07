@@ -7,8 +7,9 @@ It records decisions, not structure — the structure is in the code.*
 ## OCR is an HTTP call
 
 A scanned PDF becomes a DOCX master through **Adobe PDF Services**. The
-reason is not OCR quality: OCR cannot run on a Worker, so calling a
-hosted service turns that compute into a request — and Adobe does the
+reason is not OCR quality: OCR is model-shaped work that does not belong
+on a small shared server (CLAUDE.md 2.1), so calling a hosted service
+turns that compute into a request — and Adobe does the
 reading *and* the mastering in one call, which is the whole of phase 1.
 
 That collapse deletes work rather than adding it. There is no OCR
@@ -33,15 +34,16 @@ not claimed to.
 100 MB; Cloudflare caps a request body at the same size on our plan. The
 portal's ceiling is therefore the same number, and a file the portal
 accepts is a file Adobe will read. It took streaming the upload straight
-into R2 to get there — a form parse would have made Worker memory the
-binding constraint instead. Raising it further means a Business plan
+into R2 to get there — a form parse would have made the app's memory the
+binding constraint instead. The cap is Cloudflare's proxy, so it still
+applies with the app on mini2. Raising it further means a Business plan
 *and* an answer for scans Adobe refuses, which is a product decision.
 
 Billing is per document transaction, one per 50 pages, so a 400-page
 book costs eight of them. An Acrobat Pro subscription is **not** these
 credentials — PDF Services is a separate product with its own free tier.
 With the credentials unset the export stages do not run at all, so the
-Worker deploys fine ahead of them.
+app deploys fine ahead of them.
 
 ## Failing twice for different reasons
 

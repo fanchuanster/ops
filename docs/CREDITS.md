@@ -32,7 +32,7 @@ sight. Backlog is capped so a reader returning after years does not
 arrive to a windfall.
 
 **The balance lives on the user and the ledger is the account of how it
-got there.** The duplication is deliberate: summing a ledger on D1 for
+got there.** The duplication is deliberate: summing the ledger for
 every delivery decision would be a table scan per request. Exactly one
 module may move a balance, and it writes both together.
 
@@ -80,8 +80,8 @@ nothing.
   open page polling the provider for the payment's status. Polling alone
   is enough to credit, so a missing IPN secret degrades the flow rather
   than breaking it; the callback answers 503 until the secret is set.
-- **Secrets:** `NOWPAYMENTS_API_KEY` and `NOWPAYMENTS_IPN_SECRET`, both
-  `wrangler secret put`. The IPN secret is created in the NOWPayments
+- **Secrets:** `NOWPAYMENTS_API_KEY` and `NOWPAYMENTS_IPN_SECRET`, both in
+  `apps/web/mini2/.env`. The IPN secret is created in the NOWPayments
   dashboard, and the callback URL it posts to is sent with every payment.
 - **The merchant absorbs NOWPayments' fee; the customer sends exactly
   the price.** `is_fee_paid_by_user` and `fixed_rate` were tried and
@@ -102,4 +102,5 @@ nothing.
   in wei, `solana:` with the USDC mint) so a scan fills in address and
   amount; unknown coins fall back to the bare address.
 - **The QR code is drawn in the browser** so no encoder ships in the
-  Worker, which is measured against a size limit.
+  server bundle. That began as a Workers size limit; it stays because
+  the browser draws it for free.

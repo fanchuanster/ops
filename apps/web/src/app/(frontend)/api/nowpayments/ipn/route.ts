@@ -1,8 +1,8 @@
 import config from '@payload-config'
-import { getCloudflareContext } from '@opennextjs/cloudflare'
 import { getPayload } from 'payload'
 
 import { findPurchaseByOrder, settleFromProvider } from '../../../../../lib/creditPurchases'
+import { serverEnv } from '../../../../../lib/env'
 import { logError } from '../../../../../lib/logError'
 import {
   nowPaymentsConfig,
@@ -11,10 +11,7 @@ import {
 } from '../../../../../lib/nowpayments'
 
 export async function POST(request: Request): Promise<Response> {
-  const { env } = await getCloudflareContext({ async: true })
-  const provider = nowPaymentsConfig(
-    env as { NOWPAYMENTS_API_KEY?: string; NOWPAYMENTS_IPN_SECRET?: string },
-  )
+  const provider = nowPaymentsConfig(serverEnv())
   if (!provider?.ipnSecret) return new Response('not configured', { status: 503 })
 
   const body = await request.json().catch(() => null)

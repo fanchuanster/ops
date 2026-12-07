@@ -19,7 +19,7 @@ describe('which requests are measured', () => {
   })
 
   it('ignores the Host header case', () => {
-    expect(configured('NobleSee.com')).toBe('G-794BNPG3ZJ')
+    expect(configured('Books.NobleSee.com')).toBe('G-794BNPG3ZJ')
   })
 
   it('does not measure local development', () => {

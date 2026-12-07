@@ -35,6 +35,12 @@ done
 
 import_re='s/^@\(\.\/\)\?\([A-Za-z0-9._-][A-Za-z0-9._/-]*\)[[:space:]]*$/\2/p'
 
+copy_file() {
+    mkdir -p "$(dirname "$2")"
+    cp "$1" "$2"
+    chmod 644 "$2"
+}
+
 imports_of() {
     sed -n "$import_re" "$1"
 }
@@ -135,7 +141,7 @@ sync_reference() {
 
     while IFS= read -r source; do
         rel="${source#"$HOST"/}"
-        install -Dm644 "$source" "$dest/$HOST_REFERENCE/$rel"
+        copy_file "$source" "$dest/$HOST_REFERENCE/$rel"
         count=$((count + 1))
     done < <(find "$HOST" \( "${HOST_PRUNE[@]}" \) -prune -o \
         -name '*.md' ! -name 'CLAUDE.md' ! -name 'CLAUDE-*.md' -print | sort)
@@ -159,7 +165,7 @@ sync_host() {
 }
 
 collect_file() {
-    install -Dm644 "$1" "$STAGE/$2"
+    copy_file "$1" "$STAGE/$2"
 }
 
 keep_mds_skill() {
@@ -336,18 +342,18 @@ while IFS= read -r rel; do
         exit 1
     fi
 
-    install -Dm644 "$rel" "$dest/CLAUDE.md"
+    copy_file "$rel" "$dest/CLAUDE.md"
     copied="CLAUDE.md"
 
     while IFS= read -r part; do
         [ -n "$part" ] || continue
-        install -Dm644 "$part" "$dest/${part#"$repo/"}"
+        copy_file "$part" "$dest/${part#"$repo/"}"
         copied="$copied, ${part#"$repo/"}"
     done <<< "$parts"
 
     emit_copilot "$rel" "$dest" "$BANNER"
     echo "synced $repo -> $copied, .github/copilot-instructions.md"
     sync_skills "$repo" "$dest"
-done < <(find . -name 'CLAUDE.md' -printf '%P\n' | sort)
+done < <(find . -name 'CLAUDE.md' | sed 's|^\./||' | sort)
 
 sync_host

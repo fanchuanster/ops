@@ -22,6 +22,7 @@ import { getCurrentUser } from '../../../../lib/auth'
 import { extractMetadata, r2Source } from '../../../../lib/extractMetadata'
 import { logError } from '../../../../lib/logError'
 import { addSourceToBook } from '../../../../lib/masterPipeline'
+import { exactLengthStream } from '../../../../lib/exactLengthStream'
 import { objectBucket } from '../../../../lib/storage'
 
 const ACCEPTED = new Map<string, string>([
@@ -94,15 +95,12 @@ export async function POST(request: Request): Promise<Response> {
 
   let size: number
   try {
-    const sized = new FixedLengthStream(declaredSize)
-    const stored = bucket.put(sourceKey, sized.readable, {
+    const object = await bucket.put(sourceKey, request.body.pipeThrough(exactLengthStream(declaredSize)), {
       httpMetadata: { contentType: declaredType || 'application/octet-stream' },
     })
-    await request.body.pipeTo(sized.writable)
-    const object = await stored
-    size = object?.size ?? declaredSize
+    size = object.size || declaredSize
   } catch (error) {
-    logError('upload: stream source to R2', error)
+    logError('upload: stream source to object storage', error)
     await bucket.delete(sourceKey).catch(() => {})
     return fail(500, 'Could not store that file. Please try again.')
   }

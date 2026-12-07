@@ -105,7 +105,7 @@ correct.
    guesses importance level or shelf order: a title page cannot say
    either. With no rendered page (a PDF whose cover render at upload
    failed), the button first renders page one in the browser with
-   pdf.js, never on the Worker, which also restores the cover. If that
+   pdf.js, never on the server, which also restores the cover. If that
    fails too, the file names are sent alone rather than skipping the
    call. A call that fails is reported as a failure, never as "nothing
    found". If it fails, what the file gave stands.

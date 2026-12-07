@@ -1,0 +1,299 @@
+from pipeline import (
+    Clip,
+    Plan,
+    canvas,
+    classify,
+    imported_name,
+    clip_graph,
+    draft_meta,
+    is_short,
+    InvalidEdit,
+    atempo_chain,
+    draft_edit,
+    keep_segments,
+    output_length,
+    paced_segments,
+    parse_motion,
+    render_graph,
+    still_spans,
+    text_top,
+    validate_edit,
+    with_attribution,
+    make_plan,
+    parse_silences,
+    slug_for,
+    speech_coverage,
+    target_fps,
+    thumbnail_filter,
+    transcript_lines,
+    video_bitrate,
+    reshaped,
+    shaped_canvas,
+    video_graph,
+)
+
+
+def clip(**overrides) -> Clip:
+    values = dict(path="/in/a.mov", width=1920, height=1080, fps=29.97, duration=60.0, hdr=False, has_audio=True, camera=True, created="2026-12-05T10:00:00-05:00")
+    return Clip(**(values | overrides))
+
+
+def plan_for(clips: list[Clip], **overrides) -> Plan:
+    return Plan.from_json(make_plan("walk", clips, 0.0).as_json() | overrides)
+
+
+def test_slug_uses_the_local_recording_date_and_a_cleaned_name():
+    assert slug_for("Walk in High Park!", "2026-12-04T23:30:00-05:00") == "2026-12-04-walk-in-high-park"
+
+
+def test_slug_keeps_chinese_names():
+    assert slug_for("多倫多 散步", "2026-12-04T10:00:00-05:00") == "2026-12-04-多倫多-散步"
+
+
+def test_canvas_follows_the_first_clip_and_caps_the_long_side():
+    assert canvas([clip(width=2160, height=3840)]) == (2160, 3840)
+    assert canvas([clip(width=7680, height=4320)]) == (3840, 2160)
+
+
+def test_fps_snaps_to_a_standard_rate():
+    assert target_fps([clip(fps=29.97)]) == 30
+    assert target_fps([clip(fps=59.6)]) == 60
+
+
+def test_bitrate_follows_the_short_side_so_portrait_and_landscape_match():
+    assert video_bitrate(1080, 1920) == video_bitrate(1920, 1080) == "12M"
+    assert video_bitrate(3840, 2160) == "45M"
+    assert video_bitrate(640, 360) == "5M"
+
+
+def test_untagged_recordings_in_a_phone_screen_shape_are_screen_recordings():
+    assert classify([clip(camera=False, width=1179, height=2556)], 0.9) == "screen"
+
+
+def test_untagged_16_by_9_video_is_camera_footage_as_wechat_strips_tags():
+    assert classify([clip(camera=False, width=720, height=1280)], 0.1) == "nature"
+
+
+def test_imported_files_are_named_after_their_local_recording_time():
+    assert imported_name("wechat", "2026-12-03T23:31:30-05:00") == "wechat-233130"
+
+
+def test_mostly_spoken_camera_footage_is_a_talk():
+    assert classify([clip()], 0.6) == "talk"
+
+
+def test_quiet_camera_footage_is_nature():
+    assert classify([clip()], 0.1) == "nature"
+
+
+def test_narrated_screen_recordings_are_trimmed():
+    plan = make_plan("demo", [clip(camera=False, width=1179, height=2556)], 0.8)
+    assert (plan.kind, plan.trim) == ("screen", True)
+
+
+def test_speech_coverage_ignores_empty_segments():
+    assert speech_coverage([(0, 10, "hello"), (10, 20, " ")], 40) == 0.25
+
+
+def test_silences_are_cut_but_padded():
+    assert keep_segments([(4.0, 8.0)], 12.0) == [(0.0, 4.25), (7.75, 12.0)]
+
+
+def test_leading_and_trailing_silence_is_removed_completely():
+    assert keep_segments([(0.0, 2.0), (10.0, 12.0)], 12.0) == [(1.75, 10.25)]
+
+
+def test_pauses_shorter_than_the_padding_are_kept():
+    assert keep_segments([(5.0, 5.4)], 10.0) == [(0.0, 10.0)]
+
+
+def test_a_mostly_silent_clip_is_not_trimmed_away():
+    assert keep_segments([(0.5, 9.8)], 10.0) == [(0.0, 10.0)]
+
+
+def test_silencedetect_log_is_parsed():
+    log = "[silencedetect] silence_start: -0.01\n[silencedetect] silence_end: 2.5 | silence_duration: 2.5\n[silencedetect] silence_start: 7\n[silencedetect] silence_end: 9.25"
+    assert parse_silences(log) == [(0.0, 2.5), (7.0, 9.25)]
+
+
+def test_hdr_clips_are_tone_mapped_on_the_gpu():
+    graph = video_graph(clip(hdr=True), plan_for([clip()]))
+    assert "scale_vt=color_matrix=bt709" in graph and graph.index("hwupload") < graph.index("hwdownload")
+
+
+def test_clips_of_the_canvas_shape_are_only_scaled():
+    assert video_graph(clip(), plan_for([clip()])) == "[0:v]scale=1920:1080,setsar=1,fps=30,format=yuv420p[vbase]"
+
+
+def test_clips_of_another_shape_sit_whole_on_a_blurred_fill():
+    graph = video_graph(clip(), plan_for([clip()], width=1080, height=1920))
+    assert "boxblur" in graph and "scale=1080:1920:force_original_aspect_ratio=decrease[fg]" in graph and graph.endswith("[vbase]")
+
+
+def test_landscape_that_fits_in_three_minutes_becomes_a_vertical_short():
+    assert shaped_canvas(1920, 1080, 180, True) == (1080, 1920)
+    assert shaped_canvas(3840, 2160, 60, True) == (2160, 3840)
+
+
+def test_landscape_longer_than_a_short_stays_landscape():
+    assert shaped_canvas(1920, 1080, 181, True) == (1920, 1080)
+
+
+def test_short_preference_can_be_turned_off():
+    assert shaped_canvas(1920, 1080, 60, False) == (1920, 1080)
+
+
+def test_portrait_is_already_short_shaped():
+    assert shaped_canvas(1080, 1920, 60, True) == (1080, 1920)
+
+
+def test_reshaping_also_sets_the_bitrate_for_the_new_canvas():
+    plan = reshaped(plan_for([clip(width=1280, height=720)]), 60)
+    assert (plan.width, plan.height, plan.bitrate) == (720, 1280, "7500k")
+
+
+def test_an_untrimmed_clip_passes_straight_through():
+    graph = clip_graph(clip(), plan_for([clip()]), [(0.0, 60.0, 1.0)])
+    assert "concat" not in graph and graph.endswith("[abase]anull[a]")
+
+
+def test_trimmed_segments_are_concatenated_in_order():
+    graph = clip_graph(clip(), plan_for([clip()], trim=True), [(0.0, 4.0, 1.0), (8.0, 60.0, 1.0)])
+    assert "trim=start=8.0:end=60.0" in graph and "concat=n=2:v=1:a=1[v][a]" in graph and "afftdn" in graph
+
+
+def test_a_clip_without_audio_gets_silence_so_clips_can_be_joined():
+    graph = clip_graph(clip(has_audio=False, duration=5.0), plan_for([clip()]), [(0.0, 5.0, 1.0)])
+    assert graph.split(";")[1].startswith("anullsrc=r=48000:cl=stereo,atrim=duration=5.0")
+
+
+def test_vertical_videos_up_to_three_minutes_are_shorts():
+    assert is_short(1080, 1920, 180)
+    assert not is_short(1080, 1920, 181)
+    assert not is_short(1920, 1080, 30)
+
+
+def test_landscape_thumbnails_are_scaled_and_portrait_ones_get_a_blurred_background():
+    assert thumbnail_filter(3840, 2160) == "scale=1280:720"
+    assert "boxblur" in thumbnail_filter(1080, 1920)
+
+
+def test_transcript_lines_carry_timestamps():
+    assert transcript_lines([(65.2, 70, " Hi "), (3700, 3701, "x"), (80, 81, "  ")]) == ["[01:05] Hi", "[1:01:40] x"]
+
+
+def test_draft_meta_is_public_and_tags_shorts():
+    meta = draft_meta(plan_for([clip(width=1080, height=1920)]), 30.0, None, ["/in/a.mov"])
+    assert (meta["privacyStatus"], meta["title"], meta["short"], meta["categoryId"]) == ("public", "walk #Shorts", True, "15")
+
+
+def samples(values_per_second: list[float]) -> list[tuple[float, float]]:
+    return [(second + step / 10, value) for second, value in enumerate(values_per_second) for step in range(10)]
+
+
+def test_motion_log_is_parsed():
+    log = "frame:0 pts:20 pts_time:0.0333\nlavfi.signalstats.YMAX=12\nframe:1 pts:40 pts_time:0.0667\nlavfi.signalstats.YMAX=3.5\n"
+    assert parse_motion(log) == [(0.0333, 12.0), (0.0667, 3.5)]
+
+
+def test_quiet_stretches_of_three_seconds_or_more_are_still():
+    assert still_spans(samples([10, 3, 3, 3, 10, 10, 3, 3, 10])) == [(1.0, 4.0)]
+
+
+def test_a_brief_movement_does_not_split_a_still_stretch():
+    assert still_spans(samples([10, 3, 3, 10, 3, 3, 10, 10])) == [(1.0, 6.0)]
+
+
+def test_a_video_ending_still_closes_its_span():
+    assert still_spans(samples([10, 10, 2, 2, 2])) == [(2.0, 5.0)]
+
+
+def test_still_stretches_are_sped_up_keeping_half_a_second_at_each_edge():
+    assert paced_segments([(2.0, 12.0)], 20.0) == [(0.0, 2.5, 1.0), (2.5, 11.5, 4.0), (11.5, 20.0, 1.0)]
+
+
+def test_pacing_shortens_the_video():
+    assert output_length(paced_segments([(2.0, 12.0)], 20.0)) == 2.5 + 9 / 4 + 8.5
+
+
+def test_a_motionless_video_without_stills_is_left_alone():
+    assert paced_segments([], 10.0) == [(0.0, 10.0, 1.0)]
+
+
+def test_atempo_is_chained_because_one_step_tops_out_at_double():
+    assert atempo_chain(4.0) == ["atempo=2.0", "atempo=2"]
+    assert atempo_chain(1.0) == []
+
+
+def test_sped_up_segments_keep_a_constant_frame_rate_and_tempo_audio():
+    graph = clip_graph(clip(), plan_for([clip()]), [(0.0, 2.5, 1.0), (2.5, 11.5, 4.0), (11.5, 60.0, 1.0)])
+    assert "setpts=(PTS-STARTPTS)/4,fps=30" in graph and "atempo=2.0,atempo=2[at1]" in graph
+
+
+def test_text_on_a_short_stays_above_the_shorts_buttons():
+    assert text_top("bottom", 100, 1280, True) == int(0.72 * 1280 - 50)
+    assert text_top("bottom", 100, 1080, False) == int(0.85 * 1080 - 50)
+
+
+def test_text_never_leaves_the_frame():
+    assert text_top(0.0, 100, 1000, False) == 0
+
+
+def test_render_without_music_only_normalises_loudness():
+    graph = render_graph([], None, 30.0, False, 0.6)
+    assert graph.endswith("[orig]loudnorm=I=-14:TP=-1.5:LRA=11[a]") and "volume=0.6" in graph
+
+
+def test_texts_fade_in_and_out_over_their_time():
+    graph = render_graph([{"text": "hi", "start": 1.0, "end": 3.0}], None, 30.0, False, 1.0)
+    assert "fade=t=in:st=1.0:d=0.2:alpha=1" in graph and "enable='between(t,1.0,3.0)'" in graph
+
+
+def test_music_ducks_under_speech():
+    graph = render_graph([], {"track": "happy/a.mp3"}, 30.0, True, 1.0)
+    assert "sidechaincompress" in graph and "loudnorm=I=-30" in graph
+
+
+def test_music_under_nature_is_louder_and_not_ducked():
+    graph = render_graph([], {"track": "calm/a.mp3", "start": 12}, 30.0, False, 0.6)
+    assert "sidechaincompress" not in graph and "loudnorm=I=-20" in graph and "atrim=start=12" in graph
+
+
+def test_nature_keeps_ambient_sound_quieter_by_default():
+    assert draft_edit(plan_for([clip()], kind="nature"))["originalVolume"] == 0.6
+
+
+def test_text_outside_the_video_is_refused():
+    try:
+        validate_edit({"texts": [{"text": "hi", "start": 5, "end": 40}]}, 30.0, False)
+    except InvalidEdit as error:
+        assert "outside" in str(error)
+    else:
+        raise AssertionError("expected InvalidEdit")
+
+
+def test_missing_music_is_refused():
+    try:
+        validate_edit({"music": {"track": "x.mp3"}, "texts": []}, 30.0, False)
+    except InvalidEdit as error:
+        assert "x.mp3" in str(error)
+    else:
+        raise AssertionError("expected InvalidEdit")
+
+
+def test_attribution_is_appended_once():
+    assert with_attribution("A squirrel.", "Music: Song by Artist") == "A squirrel.\n\nMusic: Song by Artist"
+    assert with_attribution("A squirrel.\n\nMusic: Song by Artist", "Music: Song by Artist") == "A squirrel.\n\nMusic: Song by Artist"
+
+
+def test_emoji_in_on_screen_text_is_refused():
+    try:
+        validate_edit({"texts": [{"text": "hi 🐿", "start": 0, "end": 2}]}, 30.0, False)
+    except InvalidEdit as error:
+        assert "emoji" in str(error)
+    else:
+        raise AssertionError("expected InvalidEdit")
+
+
+def test_chinese_and_punctuation_are_not_emoji():
+    validate_edit({"texts": [{"text": "慢慢來… OK!", "start": 0, "end": 2}]}, 30.0, False)

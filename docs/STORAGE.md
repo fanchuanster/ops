@@ -4,19 +4,25 @@ this file is object storage. It records decisions, not structure.*
 # 14. STORAGE
 
 Production is **Cloudflare R2**, chosen because the domain and DNS
-already live on Cloudflare and R2 has no egress fees. Everything reaches
-it through a Worker **binding** rather than the S3 API, so no access key
-exists anywhere. R2 being S3-compatible keeps a later move cheap, but
-the binding is the interface. Development runs the same binding against
-a local simulation, so the stack needs no cloud account.
+already live on Cloudflare and R2 has no egress fees. Since the
+application moved off Workers to mini2 (2026-12), it reaches R2 over the
+**S3 API**, the binding being a Workers-only door. That brings back the
+credential the binding had made unnecessary, so it is kept as narrow as
+it can be: one R2 API token, scoped to the one bucket, issued by
+Terraform, living only in the mini2 `.env` as `R2_ACCESS_KEY_ID` and
+`R2_SECRET_ACCESS_KEY` beside `R2_ENDPOINT` and `R2_BUCKET`. With those
+unset, object storage reports itself unconfigured rather than failing
+at boot. Path-style addressing is forced so the same client works
+against any S3-compatible stand-in in development. **No key changed in
+the move** — the layout below is what the binding wrote and what the S3
+client reads.
 
 **Artifacts stream through the application. Never redirect to a public
 object URL** — protected artifacts must not be reachable without passing
-the server-side rights and credit checks. Presigning is an S3-API
-feature the binding has no equivalent for, which is a better shape
-regardless: no credential exists to be lifted, and no URL outlives the
-authorization decision that produced it. Streaming is I/O, so it stays
-cheap on a Worker.
+the server-side rights and credit checks. The S3 API could now presign a
+URL; it is deliberately not used for artifacts, because a presigned URL
+outlives the authorization decision that produced it and can be handed
+on. Revisiting that for bandwidth reasons is a separate decision.
 
 ## Naming
 

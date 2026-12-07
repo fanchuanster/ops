@@ -28,7 +28,7 @@ what makes it slow, since title, author and language alone took 13–27 s.
 The uploader waits through it on the upload screen, so it has one try
 and a 120 s timeout; a timeout leaves what the file itself gave.
 
-The key is a Worker secret. With it unset, correction fails with a clear
+The key is in the app's environment (`apps/web/mini2/.env`). With it unset, correction fails with a clear
 message and nothing else is affected: a book still converts, it just
 gets no suggestions.
 
@@ -94,8 +94,9 @@ from, so it must be high-quality and editable, preserving headings,
 paragraphs, page breaks, footnotes where possible, emphasis, tables,
 Chinese typography and metadata.
 
-Word XML is written and read directly — there is no third-party writer,
-since the Worker has no native library. **Do not assume a library is
+Word XML is written and read directly — there is no third-party writer;
+that began as a Workers constraint (no native libraries) and stayed
+because the hand-written round trip is tested. **Do not assume a library is
 suitable without testing**: the round trip is tested against a fixture
 that must never be regenerated (13).
 
@@ -142,8 +143,8 @@ uploaded file (11); it must not grow one back.
 
 # 13. THE CONVERSION PIPELINE
 
-**It runs in the Worker. There is no conversion service and no
-container.** Rules are pure functions and tested as such; I/O is
+**It runs in the app, on mini2. There is no separate conversion
+service.** Rules are pure functions and tested as such; I/O is
 separate. The pipeline knows nothing about the frontend.
 
 The diff used by the guardrails is a **port of Python's `difflib`, exact
@@ -157,14 +158,15 @@ where JavaScript's `.length` would count one character as two.
 
 ## The clock
 
-A cron trigger fires every minute, advances the export stages, then
-claims and runs **at most one job**. A cron invocation has a bounded CPU
-budget, and a loop that kept claiming would spend it all on whichever
-book came first and be killed mid-write.
+The scheduler container on mini2 calls the tick endpoint every minute.
+Each tick advances the export stages, then claims and runs **at most one
+job**. That bound was set when a tick had a CPU budget on Workers, and it
+stays: a tick that kept claiming would hold the request on whichever book
+came first, and an overlapping tick would start behind it.
 
 **The claim is a compare-and-swap** on the book's own state, conditional
-on the state we found it in. D1 has no row locking and cron invocations
-overlap — a slow tick is not cancelled when the next fires — so a plain
+on the state we found it in. Ticks overlap — a slow tick is not
+cancelled when the next fires — so a plain
 read-then-write would run the same job twice, which for a correction job
 means paying a third party twice.
 
@@ -181,14 +183,13 @@ Cloudflare Queues is not used. It would be a second durable record
 beside the book row that can disagree with it, and the book row is
 already the durable record of a conversion.
 
-**The cron calls a route rather than doing the work in the scheduled
-handler**, because the Worker entry is compiled separately from the
-application bundle: importing the pipeline there would pull Payload,
-every collection config and the database adapter into a *second* bundle
-in a Worker already near the 10 MB limit. The request never leaves the
-Worker. That route **fails closed** — with no secret configured it 404s
-as though it does not exist, so a Worker deployed ahead of its secret
-converts nothing rather than converting for anyone who asks. The
+**The scheduler calls a route rather than running the pipeline
+itself**, so the work happens in the app process with the app's own
+configuration; the scheduler is curl in a loop (`apps/web/mini2/`). The
+route is also reachable from the internet, so it **fails closed**: with
+no secret configured it 404s as though it does not exist, and a wrong
+secret is a 401. An app started ahead of its secret converts nothing
+rather than converting for anyone who asks. The
 secret's name is historical and deliberately not renamed: renaming means
 a secret that has to land before the deploy, and if it does not, the
 route fails closed and conversions stop silently.

@@ -1,5 +1,5 @@
 variable "account_id" {
-  description = "Cloudflare account that owns the R2 bucket, D1 database and Worker."
+  description = "Cloudflare account that owns the R2 bucket, the tunnel and, until teardown, the D1 database and Worker."
   type        = string
 }
 
@@ -60,4 +60,22 @@ variable "email_dns_records" {
     priority = optional(number)
   }))
   default = []
+}
+
+variable "mail_forward_to" {
+  description = "The owner's inbox that the zone's routed addresses (tax@) forward to. Kept in terraform.tfvars, out of the repo."
+  type        = string
+}
+
+variable "rehearsal_hostname" {
+  description = "Optional extra hostname routed to mini2 for rehearsing before cutover, e.g. mini2-books.noblesee.com. Empty for none."
+  type        = string
+  default     = ""
+}
+
+variable "token_admin_api_token" {
+  description = "A user-owned token with Account API Tokens Edit, for the account tokens this configuration issues (tokens.tf). Set CLOUDFLARE_TOKEN_ADMIN_API_TOKEN in .env; infra/tf passes it here. Without it, plans read those tokens with the deployer and an apply that changes one fails."
+  type        = string
+  default     = null
+  sensitive   = true
 }

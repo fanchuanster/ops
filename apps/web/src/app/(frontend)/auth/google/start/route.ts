@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import { siteUrl } from '../../../../../lib/siteUrl'
 
 import { safeNext } from '../../../../../lib/auth'
 import {
@@ -16,10 +17,11 @@ export const dynamic = 'force-dynamic'
 
 export async function GET(request: Request) {
   const url = new URL(request.url)
-  const config = googleOAuthConfig(url.origin)
+  const origin = siteUrl()
+  const config = googleOAuthConfig(origin)
 
   if (!config) {
-    return NextResponse.redirect(new URL('/login?error=google_unavailable', url.origin))
+    return NextResponse.redirect(new URL('/login?error=google_unavailable', origin))
   }
 
   const state = randomToken()
@@ -33,7 +35,7 @@ export async function GET(request: Request) {
 
   const options = {
     httpOnly: true,
-    secure: url.protocol === 'https:',
+    secure: origin.startsWith('https:'),
     sameSite: 'lax' as const,
     path: '/',
     maxAge: OAUTH_COOKIE_MAX_AGE,

@@ -1,7 +1,6 @@
 'use server'
 
 import config from '@payload-config'
-import { getCloudflareContext } from '@opennextjs/cloudflare'
 import { revalidatePath } from 'next/cache'
 import { getPayload } from 'payload'
 
@@ -12,6 +11,7 @@ import {
   tooLargeMessage,
 } from '../../../domain/kindle'
 import { getCurrentUser } from '../../../lib/auth'
+import { serverEnv } from '../../../lib/env'
 import { authorizeDownload, chargeForDelivery } from '../../../lib/authorizeDownload'
 import { kindleTransport } from '../../../lib/kindle/transport'
 import { artifactBytes } from '../../../lib/storage'
@@ -75,8 +75,7 @@ export async function sendToKindle(_prev: KindleState, formData: FormData): Prom
   const convert = formData.get('convert') === '1'
   if (!bookId) return { error: 'Nothing to send.' }
 
-  const { env } = await getCloudflareContext({ async: true })
-  const transport = kindleTransport(env as { RESEND_API_KEY?: string })
+  const transport = kindleTransport(serverEnv())
 
   const eligibility = checkKindleDelivery({
     kindleAddress: user.kindleEmail,

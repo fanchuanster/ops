@@ -1,5 +1,4 @@
-import { getCloudflareContext } from '@opennextjs/cloudflare'
-
+import { serverEnv } from './env'
 import {
   FIRST_PAGE_TEXT_CHARS,
   IDENTIFY_SYSTEM,
@@ -54,8 +53,7 @@ async function readFirstPage(
 
 export async function identifyFromFirstPage(source: FirstPageSource): Promise<BookIdentity | null> {
   try {
-    const { env } = await getCloudflareContext({ async: true })
-    const client = createChatClient(identifyConfigFromEnv(env as unknown as Record<string, unknown>))
+    const client = createChatClient(identifyConfigFromEnv(serverEnv()))
     const { page, images } = await readFirstPage(source)
 
     const answer = await client.complete(
