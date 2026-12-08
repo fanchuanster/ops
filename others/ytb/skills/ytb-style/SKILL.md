@@ -92,11 +92,31 @@ fraction of the short side, default 0.065). Each text fades in and out.
   - A squirrel's antics or a clumsy animal: funky or happy.
   - Scenery, a sunset or snow: calm or inspirational.
   - A walk around town: bright.
-  - A talk: calm or bright, quiet, sitting under the voice.
+  - A talk: calm or bright, quiet, sitting under the voice, and with no sung
+    vocals, because lyrics compete with the speaker. `ytb listen` reports
+    vocals; wordless hums or vocal chops are acceptable.
   - A screen demo: bright.
   - Prefer a track at least as long as the video; shorter ones loop. Use
     `"start"` to skip a slow intro. Don't reuse the track from the last few
     uploads when another fits.
+- **Listen before choosing.** You can't hear the tracks, so use two tools on
+  each candidate:
+  - `ytb listen <mood>/<track>` has Gemini describe how the track sounds:
+    mood, instruments, vocals, each section, the ending, and what it suits.
+    Choose by this, not by the title or mood folder. Its section times are
+    rough guesses, so take timing from `beats`. The first time a track
+    is heard costs an API call; after that it is cached. When choosing among
+    many, `ytb listen --all` describes the whole folder once.
+  - `ytb beats <mood>/<track>` measures tempo, the beat times (every 4th
+    beat as a bar guide), quiet stretches and loudness by 5 s section in dB
+    under the peak.
+  Use them to:
+  - Rule out a track whose energy fights the footage, such as a loud, even
+    track under a calm scene, or one with a long quiet stretch inside the
+    video's length.
+  - Set `"start"` to a bar line, where the energy rises, rather than 0 s.
+  - Start and end each on-screen text on a beat near where you wanted it
+    (within about 0.3 s), and put the punchline text on a bar line.
 - **If no track fits, or the folder is empty,** say which mood is missing, and
   ask the owner to star one, then run `ytb music-sync`. Don't publish
   without music unless the owner agrees.
@@ -123,10 +143,12 @@ fraction of the short side, default 0.065). Each text fades in and out.
 
 ### Music for Shorts: add it in the YouTube app
 
-For a Short, the owner may prefer to add the music while uploading in the
-YouTube app. The app's sound library is licensed for Shorts, popular songs
+**For a Short, this is the default.** The owner prefers the sounds in
+`~/Movies/Youtube/app-sounds.md`, first the ones heard on Shorts they linked,
+over the Audio Library. Use the Audio Library only for long videos, or when the
+owner asks for it. The app's sound library is licensed for Shorts, popular songs
 included, so this is the one legal way to use them. The API can't attach a
-sound, so in that case:
+sound, so:
 
 1. Leave `music` null in `edit.json`, render, and get the texts approved.
 2. `ytb phone <slug>` copies the video to `iCloud Drive/YouTube/<slug>.mp4`.

@@ -5,6 +5,8 @@ from pipeline import (
     classify,
     imported_name,
     clip_graph,
+    filter_path,
+    shake_name,
     draft_meta,
     is_short,
     InvalidEdit,
@@ -30,6 +32,11 @@ from pipeline import (
     reshaped,
     shaped_canvas,
     video_graph,
+    video_codec,
+    music_summary,
+    quiet_spans,
+    parse_listening,
+    InvalidListening,
 )
 
 
@@ -297,3 +304,91 @@ def test_emoji_in_on_screen_text_is_refused():
 
 def test_chinese_and_punctuation_are_not_emoji():
     validate_edit({"texts": [{"text": "慢慢來… OK!", "start": 0, "end": 2}]}, 30.0, False)
+
+
+def test_camera_footage_is_stabilized_and_screen_recordings_are_not():
+    assert make_plan("walk", [clip()], 0.0).stabilize
+    assert not make_plan("screen", [clip(width=1179, height=2556, camera=False)], 0.0).stabilize
+
+
+def test_plans_written_before_stabilization_get_the_default_for_their_kind():
+    old = make_plan("walk", [clip()], 0.0).as_json()
+    del old["stabilize"]
+    assert Plan.from_json(old).stabilize
+    assert not Plan.from_json(old | {"kind": "screen"}).stabilize
+
+
+def test_stabilization_runs_before_scaling_so_the_whole_frame_is_used():
+    graph = video_graph(clip(), plan_for([clip()]), shake="/w/shake_0.trf")
+    assert graph.startswith("[0:v]vidstabtransform=input='/w/shake_0.trf'")
+    assert graph.index("vidstabtransform") < graph.index("scale=1920")
+
+
+def test_a_quote_in_the_work_folder_survives_both_levels_of_ffmpeg_filter_escaping():
+    assert filter_path("/v/Wen's:x\\y.trf") == "'/v/Wen\\'\\''s\\:x\\\\y.trf'"
+
+
+def test_a_plain_path_is_only_quoted():
+    assert filter_path("/w/shake_0.trf") == "'/w/shake_0.trf'"
+
+
+def test_shake_files_are_named_for_the_detect_settings_so_changing_them_measures_again():
+    assert shake_name(0) != shake_name(1)
+    assert shake_name(0).startswith("shake_0_") and shake_name(0).endswith(".trf")
+
+
+def test_stabilization_only_takes_out_small_shake_so_pans_are_kept_without_a_big_zoom():
+    graph = video_graph(clip(), plan_for([clip()]), shake="/w/shake_0.trf")
+    assert ":optzoom=0:zoom=8:maxshift=64:crop=keep" in graph
+
+
+def test_without_videotoolbox_hdr_is_tone_mapped_in_software():
+    graph = video_graph(clip(hdr=True), plan_for([clip()]), hardware=False)
+    assert "tonemap=tonemap=mobius" in graph and "scale_vt" not in graph
+
+
+def test_without_videotoolbox_clips_are_encoded_with_x264_capped_at_the_bitrate():
+    args = video_codec(False, "12M")
+    assert args[args.index("-c:v") + 1] == "libx264"
+    assert args[args.index("-maxrate") + 1] == "12M"
+
+
+def test_quiet_stretches_are_20db_under_the_peak_for_a_second_or_more():
+    times = [index * 0.5 for index in range(10)]
+    levels = [0, 0, -30, -30, -30, 0, -30, 0, 0, 0]
+    assert quiet_spans(times, levels) == [(1.0, 2.5)]
+
+
+def test_music_summary_rounds_beats_and_groups_energy_by_section():
+    summary = music_summary(120.04, [0.501, 1.003], [0.0, 2.5, 5.0], [-10.0, -20.0, -4.0])
+    assert summary["tempo"] == 120.0
+    assert summary["beats"] == [0.5, 1.0]
+    assert summary["energy"] == [(0.0, -11.0), (5.0, 0.0)]
+
+
+def listened(**overrides) -> dict:
+    values = dict(summary="s", moods=["calm"], genre="ambient", instruments=["piano"], vocals="none", energy="low",
+                  sections=[{"start": 30, "end": 60, "sound": "b"}, {"start": 0, "end": 30, "sound": "a"}],
+                  ending="fade", suits=["snow"], avoid_for=[])
+    return values | overrides
+
+
+def test_a_description_is_kept_with_its_sections_in_time_order_and_the_model_that_heard_it():
+    import json
+    heard = parse_listening(json.dumps(listened()), "gemini-x", 90.0)
+    assert [section["sound"] for section in heard["sections"]] == ["a", "b"]
+    assert heard["model"] == "gemini-x"
+
+
+def test_a_description_missing_fields_is_refused():
+    import json
+    import pytest
+    with pytest.raises(InvalidListening, match="ending"):
+        parse_listening(json.dumps({field: value for field, value in listened().items() if field != "ending"}), "m", 90.0)
+
+
+def test_sections_the_model_placed_past_the_end_of_the_track_are_clipped_or_dropped():
+    import json
+    sections = [{"start": 0, "end": 50, "sound": "a"}, {"start": 50, "end": 150, "sound": "b"}, {"start": 150, "end": 137, "sound": "c"}]
+    heard = parse_listening(json.dumps(listened(sections=sections)), "m", 137.4)
+    assert [(section["sound"], section["end"]) for section in heard["sections"]] == [("a", 50), ("b", 137.4)]

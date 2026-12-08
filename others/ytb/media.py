@@ -3,9 +3,10 @@ import logging
 import os
 import subprocess
 from datetime import datetime, timezone
+from functools import cache
 from pathlib import Path
 
-from pipeline import Clip, Plan, clip_graph, parse_motion, parse_silences, thumbnail_filter
+from pipeline import SHAKE_DETECT, Clip, filter_path, parse_motion, parse_silences, thumbnail_filter, video_codec
 
 logger = logging.getLogger("ytb.media")
 
@@ -22,19 +23,49 @@ class MediaFailed(RuntimeError):
     pass
 
 
+def completed(command: list[str], **options) -> subprocess.CompletedProcess:
+    try:
+        return subprocess.run(command, capture_output=True, **options)
+    except FileNotFoundError:
+        raise MediaFailed(f"{command[0]} is not installed") from None
+
+
 def run(command: list[str]) -> str:
-    result = subprocess.run(command, capture_output=True, text=True)
+    result = completed(command, text=True, errors="replace")
     if result.returncode != 0:
         raise MediaFailed(f"{Path(command[0]).name} failed ({result.returncode}): {result.stderr.strip()[-1500:]}")
     return result.stderr
 
 
+def run_output(command: list[str]) -> bytes:
+    result = completed(command)
+    if result.returncode != 0:
+        stderr = result.stderr.decode(errors="replace").strip()[-1500:]
+        raise MediaFailed(f"{Path(command[0]).name} failed ({result.returncode}): {stderr}")
+    return result.stdout
+
+
+@cache
+def ffmpeg_listing(kind: str) -> str:
+    return completed(["ffmpeg", "-hide_banner", f"-{kind}"], text=True).stdout
+
+
+def hardware_encoder() -> bool:
+    return "h264_videotoolbox" in ffmpeg_listing("encoders")
+
+
+def can_stabilize() -> bool:
+    return "vidstabdetect" in ffmpeg_listing("filters")
+
+
+def detect_shake(clip: Clip, out: Path) -> None:
+    partial = out.with_suffix(".partial")
+    run(["ffmpeg", "-y", "-v", "error", "-i", clip.path, "-an", "-vf", f"{SHAKE_DETECT}:result={filter_path(str(partial))}", "-f", "null", "-"])
+    partial.rename(out)
+
+
 def ffprobe(path: Path) -> dict:
-    output = subprocess.run(
-        ["ffprobe", "-v", "error", "-print_format", "json", "-show_streams", "-show_format", str(path)],
-        capture_output=True, text=True, check=True,
-    ).stdout
-    return json.loads(output)
+    return json.loads(run_output(["ffprobe", "-v", "error", "-print_format", "json", "-show_streams", "-show_format", str(path)]))
 
 
 def rotation(stream: dict) -> int:
@@ -115,13 +146,13 @@ def motion(path: Path) -> list[tuple[float, float]]:
     return parse_motion(result.stdout)
 
 
-def encode_clip(clip: Clip, plan: Plan, keeps: list[tuple[float, float]], out: Path) -> None:
-    hardware = ["-init_hw_device", "videotoolbox=vt", "-filter_hw_device", "vt"] if clip.hdr else []
+def encode_clip(clip: Clip, graph: str, bitrate: str, out: Path) -> None:
+    gpu = hardware_encoder()
+    device = ["-init_hw_device", "videotoolbox=vt", "-filter_hw_device", "vt"] if clip.hdr and gpu else []
     run([
-        "ffmpeg", "-y", "-v", "error", *hardware, "-i", clip.path,
-        "-filter_complex", clip_graph(clip, plan, keeps), "-map", "[v]", "-map", "[a]",
-        "-c:v", "h264_videotoolbox", "-profile:v", "high", "-b:v", plan.bitrate, "-maxrate", plan.bitrate,
-        "-bsf:v", BT709,
+        "ffmpeg", "-y", "-v", "error", *device, "-i", clip.path,
+        "-filter_complex", graph, "-map", "[v]", "-map", "[a]",
+        *video_codec(gpu, bitrate), "-bsf:v", BT709,
         "-c:a", "pcm_s16le", str(out),
     ])
 
@@ -139,7 +170,7 @@ def render(base: Path, cards: list[Path], music: Path | None, graph: str, bitrat
         inputs += ["-loop", "1", "-i", str(card)]
     if music is not None:
         inputs += ["-stream_loop", "-1", "-i", str(music)]
-    video = ["-map", "[v]", "-c:v", "h264_videotoolbox", "-profile:v", "high", "-b:v", bitrate, "-maxrate", bitrate, "-bsf:v", BT709]
+    video = ["-map", "[v]", *video_codec(hardware_encoder(), bitrate), "-bsf:v", BT709]
     if not cards:
         graph = ";".join(line for line in graph.split(";") if not line.startswith("[0:v]"))
         video = ["-map", "0:v", "-c:v", "copy"]
@@ -153,3 +184,20 @@ def thumbnail(video: Path, at: float, width: int, height: int, out: Path) -> Non
         "ffmpeg", "-y", "-v", "error", "-ss", str(at), "-i", str(video),
         "-vf", f"thumbnail=30,{thumbnail_filter(width, height)}", "-frames:v", "1", "-q:v", "3", str(out),
     ])
+
+
+def music_analysis(path: Path) -> tuple[float, list[float], list[float], list[float]]:
+    import librosa
+    import numpy
+
+    samples, rate = librosa.load(str(path), sr=22050, mono=True)
+    tempo, beat_frames = librosa.beat.beat_track(y=samples, sr=rate)
+    rms = librosa.feature.rms(y=samples)[0]
+    levels = librosa.amplitude_to_db(rms, ref=1.0)
+    times = librosa.times_like(rms, sr=rate)
+    beats = librosa.frames_to_time(beat_frames, sr=rate)
+    return float(numpy.atleast_1d(tempo)[0]), beats.tolist(), times.tolist(), levels.tolist()
+
+
+def compact_audio(path: Path) -> bytes:
+    return run_output(["ffmpeg", "-v", "error", "-i", str(path), "-vn", "-ac", "1", "-ar", "22050", "-c:a", "libmp3lame", "-b:a", "64k", "-f", "mp3", "-"])

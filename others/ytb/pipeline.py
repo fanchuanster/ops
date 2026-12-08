@@ -1,3 +1,5 @@
+import hashlib
+import json
 import re
 from dataclasses import asdict, dataclass
 from datetime import datetime
@@ -33,6 +35,15 @@ FINAL_LOUDNESS = "loudnorm=I=-14:TP=-1.5:LRA=11"
 CAMERA_ASPECTS = (16 / 9, 4 / 3, 1.0)
 ASPECT_TOLERANCE = 0.02
 CATEGORY_BY_KIND = {"talk": "22", "nature": "15", "screen": "28"}
+SHAKE_DETECT = "vidstabdetect=shakiness=8:accuracy=15"
+SHAKE_SMOOTHING = 20
+SHAKE_ZOOM_PERCENT = 8
+SHAKE_MAX_SHIFT = 0.06
+SOFTWARE_TONEMAP = "zscale=t=linear:npl=203,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=mobius:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p,"
+HARDWARE_TONEMAP = "format=p010le,hwupload,scale_vt=color_matrix=bt709:color_primaries=bt709:color_transfer=bt709,hwdownload,format=p010le,"
+QUIET_BELOW_PEAK_DB = -20.0
+QUIET_MIN_SECONDS = 1.0
+ENERGY_SECTION_SECONDS = 5.0
 BITRATE_BY_SHORT_SIDE = ((2160, "45M"), (1440, "24M"), (1080, "12M"), (720, "7500k"))
 LOWEST_BITRATE = "5M"
 
@@ -63,13 +74,29 @@ class Plan:
     clips: list[Clip]
     pace: bool = True
     prefer_short: bool = True
+    stabilize: bool = False
 
     def as_json(self) -> dict:
         return asdict(self)
 
     @staticmethod
     def from_json(data: dict) -> "Plan":
-        return Plan(**{**data, "clips": [Clip(**clip) for clip in data["clips"]]})
+        stabilize = data.get("stabilize", stabilized_by_default(data["kind"]))
+        return Plan(**{**data, "stabilize": stabilize, "clips": [Clip(**clip) for clip in data["clips"]]})
+
+
+def stabilized_by_default(kind: str) -> bool:
+    return kind != "screen"
+
+
+def shake_name(index: int) -> str:
+    settings = hashlib.sha1(SHAKE_DETECT.encode()).hexdigest()[:8]
+    return f"shake_{index}_{settings}.trf"
+
+
+def filter_path(path: str) -> str:
+    option = path.replace("\\", "\\\\").replace("'", "\\'").replace(":", "\\:")
+    return "'" + option.replace("'", "'\\''") + "'"
 
 
 def slug_for(name: str, created: str) -> str:
@@ -153,6 +180,7 @@ def make_plan(name: str, clips: list[Clip], coverage: float) -> Plan:
         fps=target_fps(clips),
         bitrate=video_bitrate(width, height),
         clips=clips,
+        stabilize=stabilized_by_default(classify(clips, coverage)),
     )
 
 
@@ -245,9 +273,25 @@ def same_shape(clip: Clip, plan: Plan) -> bool:
     return abs(clip.width / clip.height - plan.width / plan.height) <= ASPECT_TOLERANCE * plan.width / plan.height
 
 
-def video_graph(clip: Clip, plan: Plan) -> str:
+def tonemap(clip: Clip, hardware: bool) -> str:
+    if not clip.hdr:
+        return ""
+    return HARDWARE_TONEMAP if hardware else SOFTWARE_TONEMAP
+
+
+def steadying(clip: Clip, shake: str | None) -> str:
+    if shake is None:
+        return ""
+    limit = int(min(clip.width, clip.height) * SHAKE_MAX_SHIFT)
+    return (
+        f"vidstabtransform=input={filter_path(shake)}:smoothing={SHAKE_SMOOTHING}:optzoom=0:zoom={SHAKE_ZOOM_PERCENT}"
+        f":maxshift={limit}:crop=keep:interpol=bicubic,unsharp=5:5:0.8:3:3:0.4,"
+    )
+
+
+def video_graph(clip: Clip, plan: Plan, hardware: bool = True, shake: str | None = None) -> str:
     width, height = plan.width, plan.height
-    tone = "format=p010le,hwupload,scale_vt=color_matrix=bt709:color_primaries=bt709:color_transfer=bt709,hwdownload,format=p010le," if clip.hdr else ""
+    tone = tonemap(clip, hardware) + steadying(clip, shake)
     finish = f"setsar=1,fps={plan.fps},format=yuv420p"
     if same_shape(clip, plan):
         return f"[0:v]{tone}scale={width}:{height},{finish}[vbase]"
@@ -266,9 +310,15 @@ def audio_chain(plan: Plan) -> str:
     return ",".join(steps)
 
 
-def clip_graph(clip: Clip, plan: Plan, segments: list[tuple[float, float, float]]) -> str:
+def video_codec(hardware: bool, bitrate: str) -> list[str]:
+    if hardware:
+        return ["-c:v", "h264_videotoolbox", "-profile:v", "high", "-b:v", bitrate, "-maxrate", bitrate]
+    return ["-c:v", "libx264", "-preset", "medium", "-profile:v", "high", "-crf", "17", "-maxrate", bitrate, "-bufsize", bitrate]
+
+
+def clip_graph(clip: Clip, plan: Plan, segments: list[tuple[float, float, float]], hardware: bool = True, shake: str | None = None) -> str:
     audio_source = "[0:a]" if clip.has_audio else f"anullsrc=r=48000:cl=stereo,atrim=duration={clip.duration},"
-    lines = [video_graph(clip, plan), f"{audio_source}{audio_chain(plan)}[abase]"]
+    lines = [video_graph(clip, plan, hardware, shake), f"{audio_source}{audio_chain(plan)}[abase]"]
     count = len(segments)
     if count == 1 and segments[0] == (0.0, clip.duration, 1.0):
         lines += ["[vbase]null[v]", "[abase]anull[a]"]
@@ -284,6 +334,89 @@ def clip_graph(clip: Clip, plan: Plan, segments: list[tuple[float, float, float]
         pairs.append(f"[vt{index}][at{index}]")
     lines.append("".join(pairs) + f"concat=n={count}:v=1:a=1[v][a]")
     return ";".join(lines)
+
+
+def quiet_spans(times: list[float], levels: list[float]) -> list[tuple[float, float]]:
+    if not levels:
+        return []
+    threshold = max(levels) + QUIET_BELOW_PEAK_DB
+    spans = []
+    start = None
+    for at, level in zip(times + [times[-1]], levels + [threshold]):
+        if level < threshold and start is None:
+            start = at
+        if level >= threshold and start is not None:
+            spans.append((round(start, 2), round(at, 2)))
+            start = None
+    return [(begin, end) for begin, end in spans if end - begin >= QUIET_MIN_SECONDS]
+
+
+def energy_sections(times: list[float], levels: list[float]) -> list[tuple[float, float]]:
+    buckets: dict[int, list[float]] = {}
+    for at, level in zip(times, levels):
+        buckets.setdefault(int(at / ENERGY_SECTION_SECONDS), []).append(level)
+    peak = max(levels, default=0.0)
+    return [(index * ENERGY_SECTION_SECONDS, round(sum(values) / len(values) - peak, 1)) for index, values in sorted(buckets.items())]
+
+
+def music_summary(tempo: float, beats: list[float], times: list[float], levels: list[float]) -> dict:
+    return {
+        "tempo": round(tempo, 1),
+        "beats": [round(beat, 2) for beat in beats],
+        "quiet": quiet_spans(times, levels),
+        "energy": energy_sections(times, levels),
+    }
+
+
+LISTEN_PROMPT = (
+    "You are the ears of a video editor who cannot hear. Listen to this whole music track and describe it "
+    "so they can choose it for short nature, walk and pet videos and cut to it. Be concrete about sound, not "
+    "flattering. Give times in seconds from the start. In sections, cover the whole track, marking where the "
+    "energy changes, instruments enter or drop out, and how it ends (fade or hard stop)."
+)
+LISTEN_SCHEMA = {
+    "type": "OBJECT",
+    "properties": {
+        "summary": {"type": "STRING"},
+        "moods": {"type": "ARRAY", "items": {"type": "STRING"}},
+        "genre": {"type": "STRING"},
+        "instruments": {"type": "ARRAY", "items": {"type": "STRING"}},
+        "vocals": {"type": "STRING"},
+        "energy": {"type": "STRING", "enum": ["low", "medium", "high"]},
+        "sections": {"type": "ARRAY", "items": {
+            "type": "OBJECT",
+            "properties": {"start": {"type": "NUMBER"}, "end": {"type": "NUMBER"}, "sound": {"type": "STRING"}},
+            "required": ["start", "end", "sound"],
+        }},
+        "ending": {"type": "STRING"},
+        "suits": {"type": "ARRAY", "items": {"type": "STRING"}},
+        "avoid_for": {"type": "ARRAY", "items": {"type": "STRING"}},
+    },
+    "required": ["summary", "moods", "genre", "instruments", "vocals", "energy", "sections", "ending", "suits", "avoid_for"],
+}
+
+
+class InvalidListening(ValueError):
+    pass
+
+
+def listen_prompt(duration: float) -> str:
+    return f"{LISTEN_PROMPT} The track is {duration:.1f} seconds long; no time may exceed that."
+
+
+def parse_listening(text: str, model: str, duration: float) -> dict:
+    try:
+        heard = json.loads(text)
+    except json.JSONDecodeError as error:
+        raise InvalidListening(f"the description is not JSON: {text[:200]}") from error
+    missing = [field for field in LISTEN_SCHEMA["required"] if field not in heard]
+    if missing:
+        raise InvalidListening(f"the description lacks {', '.join(missing)}")
+    sections = sorted(
+        (section | {"end": round(min(section["end"], duration), 1)} for section in heard["sections"] if section["start"] < duration),
+        key=lambda section: section["start"],
+    )
+    return heard | {"sections": sections, "model": model, "duration": round(duration, 1)}
 
 
 def text_size(width: int, height: int, scale: float | None) -> int:

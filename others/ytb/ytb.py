@@ -8,9 +8,10 @@ from pathlib import Path
 from googleapiclient.errors import HttpError
 
 from listing import DEFAULT_PRIVACY, PRIVACY, InvalidListing, edited_tags, listing_changes, listing_row, parse_publish_at
+from gemini import ListenFailed
 from media import MediaFailed
-from pipeline import InvalidEdit
-from studio import KINDS, NotPublishable, adopt, import_recordings, list_music, process, publish, queue, render, send_to_phone, sync_music
+from pipeline import InvalidEdit, InvalidListening
+from studio import KINDS, NotPublishable, adopt, import_recordings, list_music, process, publish, queue, listen, render, send_to_phone, show_beats, sync_music
 from youtube import NotAuthorized, YouTube, authorize, stored_credentials
 
 logger = logging.getLogger("ytb")
@@ -253,6 +254,14 @@ def run_render(args: argparse.Namespace) -> None:
     render(WORK_DIR, args.slug)
 
 
+def run_beats(args: argparse.Namespace) -> None:
+    show_beats(WORK_DIR, args.track)
+
+
+def run_listen(args: argparse.Namespace) -> None:
+    listen(WORK_DIR, args.tracks, args.all, args.again)
+
+
 def run_music(args: argparse.Namespace) -> None:
     list_music(WORK_DIR)
 
@@ -386,6 +395,16 @@ def parse_args() -> argparse.Namespace:
 
     commands.add_parser("music", help=f"tracks in {WORK_DIR}/music, by mood folder").set_defaults(handler=run_music, needs_api=False)
 
+    beats = commands.add_parser("beats", help="tempo, beats, quiet stretches and loudness of a track in the music folder, for timing cuts and texts")
+    beats.add_argument("track", help="path under the music folder, as ytb music lists it")
+    beats.set_defaults(handler=run_beats, needs_api=False)
+
+    hearing = commands.add_parser("listen", help="have Gemini listen to tracks in the music folder and describe them; cached beside each track")
+    hearing.add_argument("tracks", nargs="*", help="paths under the music folder, as ytb music lists them")
+    hearing.add_argument("--all", action="store_true", help="every track in the music folder")
+    hearing.add_argument("--again", action="store_true", help="ignore the cached description and listen again")
+    hearing.set_defaults(handler=run_listen, needs_api=False)
+
     commands.add_parser("music-sync", help=f"download the channel's starred Audio Library tracks into {WORK_DIR}/music/<mood>/").set_defaults(handler=run_music_sync)
 
     commands.add_parser("queue", help="what is in inbox, ready and uploaded").set_defaults(handler=run_queue, needs_api=False)
@@ -405,7 +424,7 @@ def main() -> None:
             args.handler(args)
             return
         args.handler(YouTube(stored_credentials(args.profile)), args)
-    except (NotAuthorized, InvalidListing, LookupError, MediaFailed, NotPublishable, InvalidEdit) as error:
+    except (NotAuthorized, InvalidListing, LookupError, MediaFailed, NotPublishable, InvalidEdit, ListenFailed, InvalidListening) as error:
         logger.error("%s", error)
         sys.exit(1)
     except HttpError as error:
