@@ -1,0 +1,36 @@
+#!/bin/sh
+set -eu
+here="$(dirname "$(realpath "$0")")"
+dir="${YTB_DIR:-$HOME/Movies/Youtube}"
+models="${YTB_WHISPER_MODELS:-$HOME/.cache/whisper}"
+zone="${TZ:-$(readlink /etc/localtime | sed 's#.*/zoneinfo/##')}"
+recipe="$(cat "$here/Dockerfile" "$here/requirements.txt" "$here/requirements-edit.txt" | shasum | cut -c1-12)"
+image="ytb-edit:$recipe"
+if ! docker image inspect "$image" >/dev/null 2>&1; then
+  docker build -t "$image" "$here" >&2
+fi
+
+launch() {
+  terminal=""
+  [ -t 0 ] && [ -t 1 ] && terminal="-t"
+  cpus=""
+  [ -n "${YTB_BOX_CPUS:-}" ] && cpus="--cpus=$YTB_BOX_CPUS"
+  exec docker run --rm -i $terminal $cpus \
+    --memory "${YTB_BOX_MEMORY:-4g}" \
+    --user "$(id -u):$(id -g)" \
+    -e TZ="$zone" \
+    -v "$here:/app:ro" \
+    --mount type=tmpfs,destination=/app/.secrets \
+    -v "$dir:$dir" -e YTB_DIR="$dir" \
+    -v "$models:/models:ro" \
+    -w "$dir" \
+    "$@"
+}
+
+if [ "${1:-}" = box ]; then
+  shift
+  entry="${1:-sh}"
+  [ $# -gt 0 ] && shift
+  launch --entrypoint "$entry" "$image" "$@"
+fi
+launch "$image" "$@"

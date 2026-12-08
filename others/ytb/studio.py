@@ -7,9 +7,14 @@ from pathlib import Path
 
 from googleapiclient.errors import HttpError
 
+import gemini
 import media
 from textcard import text_card
 from pipeline import (
+    listen_prompt,
+    LISTEN_SCHEMA,
+    parse_listening,
+    ENERGY_SECTION_SECONDS,
     THUMB_CANDIDATES,
     VIDEO_SUFFIXES,
     Plan,
@@ -28,6 +33,9 @@ from pipeline import (
     keep_segments,
     make_plan,
     speech_coverage,
+    shake_name,
+    stabilized_by_default,
+    music_summary,
     thumbnail_times,
     transcript_lines,
 )
@@ -124,8 +132,8 @@ def build_plan(name: str, sources: list[Path], work_root: Path, kind: str | None
             spoken += segments
         total = sum(clip.duration for clip in clips)
         plan = make_plan(name, clips, speech_coverage(spoken, total))
-    if kind:
-        plan = Plan.from_json(plan.as_json() | {"kind": kind, "trim": kind == "talk"})
+    if kind and kind != plan.kind:
+        plan = Plan.from_json(plan.as_json() | {"kind": kind, "trim": kind == "talk", "stabilize": stabilized_by_default(kind)})
     length = sum(output_length(clip_segments(plan, index, work)) for index in range(len(plan.clips)))
     plan = reshaped(plan, length)
     write_json(plan_file, plan.as_json())
@@ -150,17 +158,31 @@ def clip_segments(plan: Plan, index: int, work: Path) -> list[tuple[float, float
     return paced_segments(still_spans(samples), clip.duration)
 
 
+def shake_file(plan: Plan, index: int, work: Path) -> Path | None:
+    if not plan.stabilize:
+        return None
+    if not media.can_stabilize():
+        logger.warning("this ffmpeg has no vidstab, so clip %d is not stabilized; run process through the ytb container", index + 1)
+        return None
+    shake = work / shake_name(index)
+    if not shake.exists():
+        logger.info("measuring shake in clip %d/%d", index + 1, len(plan.clips))
+        media.detect_shake(plan.clips[index], shake)
+    return shake
+
+
 def encode_parts(plan: Plan, work: Path) -> tuple[list[Path], bool]:
     parts = []
     changed = False
     for index, clip in enumerate(plan.clips):
         segments = clip_segments(plan, index, work)
+        shake = shake_file(plan, index, work)
         part = work / f"clip_{index}.mov"
         recipe = work / f"clip_{index}.graph"
-        graph = clip_graph(clip, plan, segments)
+        graph = clip_graph(clip, plan, segments, media.hardware_encoder(), str(shake) if shake else None)
         if not part.exists() or not recipe.exists() or recipe.read_text() != graph:
             logger.info("encoding clip %d/%d: %s (%.0fs becomes %.0fs)", index + 1, len(plan.clips), Path(clip.path).name, clip.duration, output_length(segments))
-            media.encode_clip(clip, plan, segments, part)
+            media.encode_clip(clip, graph, plan.bitrate, part)
             recipe.write_text(graph)
             changed = True
         parts.append(part)
@@ -208,6 +230,65 @@ def list_music(root: Path) -> None:
     for track in tracks:
         attribution = " (needs attribution)" if track.with_suffix(".txt").exists() else ""
         logger.info("%-60s %5.0fs%s", str(track.relative_to(library)), media.duration(track), attribution)
+
+
+def music_beats(root: Path, track: str) -> dict:
+    path = music_path(root, track)
+    cache = path.with_name(f"{path.name}.beats.json")
+    if cache.exists() and cache.stat().st_mtime >= path.stat().st_mtime:
+        return read_json(cache)
+    summary = music_summary(*media.music_analysis(path))
+    write_json(cache, summary)
+    return summary
+
+
+def show_beats(root: Path, track: str) -> None:
+    summary = music_beats(root, track)
+    beats = summary["beats"]
+    logger.info("%s: %.0f bpm, %d beats, first at %.2fs", track, summary["tempo"], len(beats), beats[0] if beats else 0.0)
+    logger.info("bars (every 4th beat): %s", " ".join(f"{beat:g}" for beat in beats[::4]))
+    logger.info("quiet (20 dB under the peak, 1s or longer): %s", ", ".join(f"{start:g}-{end:g}s" for start, end in summary["quiet"]) or "none")
+    logger.info("energy by %gs section, dB under the peak: %s", ENERGY_SECTION_SECONDS, " ".join(f"{start:g}s:{level:g}" for start, level in summary["energy"]))
+
+
+def music_path(root: Path, track: str) -> Path:
+    path = folders(root)["music"] / track
+    if not path.exists():
+        raise NotPublishable(f"{track} is not in {folders(root)['music']}; see ytb music")
+    return path
+
+
+def listening(path: Path, again: bool) -> dict:
+    cache = path.with_name(f"{path.name}.listen.json")
+    if cache.exists() and not again:
+        return read_json(cache)
+    logger.info("sending %s to %s to be described", path.name, gemini.model())
+    length = media.duration(path)
+    text = gemini.describe_audio(media.compact_audio(path), "audio/mp3", listen_prompt(length), LISTEN_SCHEMA)
+    heard = parse_listening(text, gemini.model(), length)
+    write_json(cache, heard)
+    return heard
+
+
+def show_listening(name: str, heard: dict) -> None:
+    logger.info("%s", name)
+    logger.info("  %s", heard["summary"])
+    logger.info("  %s energy; %s; moods: %s", heard["energy"], heard["genre"], ", ".join(heard["moods"]))
+    logger.info("  instruments: %s; vocals: %s", ", ".join(heard["instruments"]), heard["vocals"])
+    for section in heard["sections"]:
+        logger.info("  %6.1f-%6.1fs  %s", section["start"], section["end"], section["sound"])
+    logger.info("  ending: %s", heard["ending"])
+    logger.info("  suits: %s", "; ".join(heard["suits"]))
+    logger.info("  avoid for: %s", "; ".join(heard["avoid_for"]) or "-")
+
+
+def listen(root: Path, tracks: list[str], every: bool, again: bool) -> None:
+    library = folders(root)["music"]
+    paths = music_tracks(root) if every else [music_path(root, track) for track in tracks]
+    if not paths:
+        raise NotPublishable("name a track, as ytb music lists it, or pass --all")
+    for path in paths:
+        show_listening(str(path.relative_to(library)), listening(path, again))
 
 
 def sync_music(youtube: YouTube, root: Path) -> int:
