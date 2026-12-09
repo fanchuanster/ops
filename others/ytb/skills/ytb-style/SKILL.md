@@ -150,7 +150,16 @@ owner asks for it. The app's sound library is licensed for Shorts, popular songs
 included, so this is the one legal way to use them. The API can't attach a
 sound, so:
 
-1. Leave `music` null in `edit.json`, render, and get the texts approved.
+1. Leave `music` null in `edit.json`, set `"originalVolume": 0.1` (10%,
+   about -34 LUFS) so the app's sound prevails over wind and footsteps,
+   render, and get the texts approved. Keep the recording louder only when it
+   is the point, such as speech or birdsong, and ask first. Also put a muted
+   copy (`"originalVolume": 0`) beside it in iCloud Drive: 10% can still
+   sound loud on the phone, and the owner posted the muted one. Give each copy
+   a new filename, because Files on the phone keeps showing a cached file of the
+   same name. Once posted, the mix is fixed: changing it means a new upload.
+   Aim for 55–60 s, never over 60: the app adds a sound only to a Short of a
+   minute or less, and the owner finds much under a minute too short.
 2. `ytb phone <slug>` copies the video to `iCloud Drive/YouTube/<slug>.mp4`.
    It skips a render that is already there. This Mac has no Photos library,
    so the video goes through iCloud Drive and the Files app.
