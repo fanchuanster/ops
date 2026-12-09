@@ -32,9 +32,20 @@ services:
     depends_on:
       app:
         condition: service_healthy
-    entrypoint: ["/bin/sh", "/scheduler/tick-every-minute.sh"]
-    volumes:
-      - ./tick-every-minute.sh:/scheduler/tick-every-minute.sh:ro
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -u
+        while true; do
+          status=$$(curl -sS -o /dev/null -w '%{http_code}' -X POST \
+            -H "authorization: Bearer $${CONVERTER_SECRET}" \
+            "$${TICK_URL}") || status=unreachable
+          if [ "$$status" != 200 ]; then
+            echo "$$(date -u +%FT%TZ) tick: $${status}"
+          fi
+          sleep 60
+        done
 
   cloudflared:
     image: cloudflare/cloudflared:latest

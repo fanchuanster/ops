@@ -1,3 +1,21 @@
 #!/bin/sh
 here="$(dirname "$(realpath "$0")")"
+command=""
+skip=""
+for arg in "$@"; do
+  if [ -n "$skip" ]; then skip=""; continue; fi
+  case "$arg" in
+    --profile) skip=1 ;;
+    -*) ;;
+    *) command="$arg"; break ;;
+  esac
+done
+case "$command" in
+  process|render|beats|box) [ -z "${YTB_NATIVE:-}" ] && exec "$here/box" "$@" ;;
+  listen)
+    if [ -z "${GEMINI_API_KEY:-}" ] && [ -f "${YTB_GEMINI_ENV:-$HOME/ws/kj/.env}" ]; then
+      GEMINI_API_KEY="$(sed -n 's/^[[:space:]]*\(export[[:space:]]\{1,\}\)\{0,1\}GEMINI_API_KEY=//p' "${YTB_GEMINI_ENV:-$HOME/ws/kj/.env}" | tail -1 | sed -e 's/[[:space:]]\{1,\}#.*$//' -e 's/[[:space:]]*$//' | tr -d "\"'\r")"
+      export GEMINI_API_KEY
+    fi ;;
+esac
 exec "$here/.venv/bin/python" "$here/ytb.py" "$@"

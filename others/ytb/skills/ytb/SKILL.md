@@ -33,8 +33,13 @@ described in `others/ytb/README.md` under "Pipeline".
 1. Most recordings arrive through WeChat as `~/Downloads/Weixin Videos*.mp4`.
    `ytb import` moves them into the inbox. They are already re-encoded to
    720p by WeChat, so they can't come out better than that. `ytb queue`
-   shows what is waiting. Then run `ytb process` (it can
-   take minutes on long 4K footage, so run it in the background).
+   shows what is waiting. Then run `ytb process`. It runs in the editing
+   container on the CPU, at about 3× a clip's length for 1080p and much
+   longer for 4K, so run it in the background. Camera footage is stabilized
+   with vidstab by default (`stabilize` in `plan.json`). For analysis the
+   pipeline doesn't do, such as tracking a subject with OpenCV, write a
+   script under `~/Movies/Youtube/work/<slug>/` and run it with
+   `ytb box python3 <path>`. Delete it when done.
 2. Finish each video by the owner's style rules in the `ytb-style` skill: still
    time, on-screen text and music in `edit.json`, then `ytb render <slug>`.
    Then draft `meta.json` yourself. Read

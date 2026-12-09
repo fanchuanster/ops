@@ -1,11 +1,12 @@
+import os
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
 from pipeline import text_size, text_top
 
-FONT = Path("/System/Library/Fonts/Hiragino Sans GB.ttc")
-FONT_BOLD_INDEX = 2
+FONT = Path(os.environ.get("YTB_FONT", "/System/Library/Fonts/Hiragino Sans GB.ttc"))
+FONT_BOLD_INDEX = int(os.environ.get("YTB_FONT_INDEX", "2"))
 LINE_SPACING = 1.2
 STROKE_RATIO = 0.09
 MAX_WIDTH = 0.84

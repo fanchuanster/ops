@@ -12,6 +12,9 @@ playlists. This project is separate from NobleSee: its rules don't apply here.
 - `media.py`: ffprobe, ffmpeg and whisper.cpp calls.
 - `studio.py`: the pipeline's stages, and publishing a finished folder.
 - `ytb.py`: the command line, run through the `ytb` launcher (linked into `~/.local/bin`).
+- `Dockerfile`, `requirements-edit.txt`, `box`: the editing container (see
+  "Editing container" below). The launcher sends `process`, `render`, `beats`
+  and `box` there.
 - `skills/ytb/`: the Claude skill, linked from `~/.claude/skills/ytb`.
 
 ## Setup (once)
@@ -78,10 +81,50 @@ and `export` writes `~/Movies/Youtube/listings.json`.
 
 ## Pipeline: iPhone recordings to upload-ready videos
 
-Install once: `brew install ffmpeg whisper-cpp`. Then put
+Install once: Docker (colima here), and `brew install ffmpeg` for `import`,
+which still runs on the host. Then put
 `ggml-large-v3-turbo.bin` (from huggingface.co/ggerganov/whisper.cpp) and
 `ggml-silero-v5.1.2.bin` (from huggingface.co/ggml-org/whisper-vad) in
 `~/.cache/whisper`, or set `YTB_WHISPER_MODELS` to wherever they are.
+
+### Editing container
+
+The editing tools run in a Docker image, so that the whole pipeline can move to
+another machine, such as mini2, with only a checkout and the models. The image
+holds Debian's ffmpeg, which includes vidstab and zscale, a whisper.cpp built
+from a pinned tag, OpenCV, librosa and Noto Sans CJK. `box` builds it the first
+time, and again whenever `Dockerfile` or a requirements file changes, because
+the tag is a hash of those files. The code is not copied into the image. It is
+mounted read-only at `/app`, so an edit takes effect without a rebuild.
+`.secrets/` is hidden behind an empty tmpfs, because editing has no use for the
+OAuth token.
+
+- **The work folder is mounted at its own host path**, so the absolute paths in
+  `plan.json` mean the same thing inside and outside the container.
+- **The host's time zone is passed in as `TZ`.** Without it the container runs
+  in UTC, and an evening recording gets the next day's slug and a second work
+  folder.
+- **No GPU in the container.** Docker on a Mac runs a Linux VM, so it can't use
+  VideoToolbox or Metal. Encoding there is libx264 (CRF 17, capped at the
+  plan's bitrate), HDR goes to SDR with zscale and a mobius tone map at the HLG
+  reference white of 203 nits, and whisper runs on the CPU. A 12 s 1080p clip
+  takes about 40 s from start to finish. `YTB_NATIVE=1 ytb process` runs
+  on the host instead, with the GPU but without vidstab.
+- **The caption font is Noto Sans CJK SC Bold in the container.** Hiragino is
+  an Apple system font, so it can't go into an image. Colima doesn't share
+  `/System` with the VM, so it can't be mounted either. Set `YTB_FONT` and
+  `YTB_FONT_INDEX` to use another font.
+- **`ytb box <command> [args]`** runs any command in the image with the work
+  folder as the current directory. Use it for one-off OpenCV or librosa
+  analysis, for example `ytb box python3 work/<slug>/script.py`. Keep such
+  scripts under the work folder, because nothing else of the host is mounted.
+- **Limits.** `YTB_BOX_MEMORY` (default `4g`) and `YTB_BOX_CPUS` (default:
+  none) set the container's limits. **On mini2, set both lower**, for example
+  `2` CPUs and `3g`. That machine has 8 GB shared with NobleSee and kj, and a
+  4K encode next to whisper can starve the site. To move: clone the repo there,
+  copy the models and the work folder, and run the same `ytb` launcher there.
+  `docker --context mini2` would not work, because the mounts name paths on
+  the machine running the launcher.
 
 ```
 ~/Movies/Youtube/
@@ -97,6 +140,9 @@ Install once: `brew install ffmpeg whisper-cpp`. Then put
 ytb music                     # Audio Library tracks in ~/Movies/Youtube/music/<mood>/
 ytb music-sync                # download the channel's starred Audio Library tracks there
 ytb render <slug>             # rebuild video.mp4 from edit.json (texts, music)
+ytb beats <mood>/<track>      # tempo, beats, quiet stretches, loudness by 5 s; cached as <track>.beats.json
+ytb box <command> [args]      # run anything in the editing container, e.g. python3 with OpenCV
+ytb listen <mood>/<track>... | --all [--again]  # Gemini describes how a track sounds; cached as <track>.listen.json
 ytb import                    # move ~/Downloads/Weixin* into the inbox as wechat-<HHMMSS>.mp4
 ytb process [name ...] [--kind talk|nature|screen]
 ytb queue
@@ -116,7 +162,9 @@ ytb adopt <slug> [video_id] [--yes] # apply meta.json to a video uploaded in the
    footage, whisper
    measures how much of the audio is speech: 35% or more makes it a talk,
    less makes it nature/walk. The result goes to `work/<slug>/plan.json`.
-   Edit `kind` or `trim` there, or pass `--kind`, and run again.
+   Edit `kind` or `trim` there, or pass `--kind`, and run again. `--kind`
+   only resets `trim` and `stabilize` when it changes the kind, so a value
+   set by hand survives a rerun with the same kind.
 2. **Pace.** When `trim` is not set, calm stretches are sped up 4×. Motion is
    the largest change between frames in any cell of a 12-wide grid, so a small
    animal moving counts while hand shake doesn't. A cell value under 4.5,
@@ -127,7 +175,21 @@ ytb adopt <slug> [video_id] [--yes] # apply meta.json to a video uploaded in the
    **Trim** (only when `trim` is set, i.e. mostly speech). Silences longer
    than 0.7 s are cut, keeping 0.25 s of padding on each side. If cutting
    would keep less than 20% of a clip, the clip is left whole.
-3. **Encode each clip** onto the canvas, with the frame rate snapped to
+3. **Stabilize** (camera footage, when `stabilize` is true in `plan.json`,
+   which is the default for talk and nature). vidstab measures each clip once
+   into `work/<slug>/shake_<n>_<settings>.trf`, named for the detect settings
+   so changing them measures again, and the encode applies it before
+   scaling. The settings were tuned on a walking clip with deliberate fast
+   pans. Correction is capped at 6% of the short side, within a fixed 8% zoom,
+   and the rare uncovered edge is filled from the previous frame. vidstab's
+   own choices were worse. `optzoom=1` zooms about 2× to hide every border
+   over the whole clip, and adaptive zoom pumps, which measured shakier than
+   no stabilization at all. Uncapped edge fill smears during pans. On that
+   clip, the chosen settings cut OpenCV-measured jitter by about 16% on
+   average and 27% at the 95th percentile. Walking footage that is mostly
+   panning has little left to remove. vidstab doesn't fix rolling-shutter
+   wobble.
+   **Encode each clip** onto the canvas, with the frame rate snapped to
    24/25/30/50/60.
    - **Canvas:** the first clip's shape, except that Shorts come first. When
      the paced or trimmed length is 3 minutes or less, landscape becomes a
@@ -135,17 +197,20 @@ ytb adopt <slug> [video_id] [--yes] # apply meta.json to a video uploaded in the
      `prefer_short: false` in `plan.json` turns this off.
    - **Clips of another shape** sit whole on a blurred, scaled-up copy of
      themselves instead of black bars.
-   iPhone HDR (HLG) is converted to SDR BT.709 on the GPU with `scale_vt`.
+   iPhone HDR (HLG) is converted to SDR BT.709, on the GPU with `scale_vt`
+   on the host, or with zscale in the container.
    All audio gets an 80 Hz high-pass to cut wind and rumble, and talks also
-   get FFT denoising. The encoder is `h264_videotoolbox` at 12 Mbps for
-   1080p, 24 Mbps for 1440p and 45 Mbps for 4K. YouTube re-encodes every
-   upload anyway, so the hardware encoder at a high bitrate loses nothing.
+   get FFT denoising. On the host the encoder is `h264_videotoolbox` at
+   12 Mbps for 1080p, 24 Mbps for 1440p and 45 Mbps for 4K. YouTube
+   re-encodes every upload anyway, so the hardware encoder at a high bitrate
+   loses nothing. The container uses libx264 with the same caps.
    A clip is re-encoded only when its filter graph changes.
 4. **Join** with stream copy into `work/<slug>/base.mov`.
 4b. **Render** `ready/<slug>/video.mp4` from `base.mov` and `edit.json`:
-   - On-screen texts are drawn with Pillow in Hiragino Sans GB W6, white with
-     a black outline, and overlaid with fades. This ffmpeg build has no
-     `drawtext` or libass, and the font can't draw emoji.
+   - On-screen texts are drawn with Pillow, white with a black outline, and
+     overlaid with fades. The font is Hiragino Sans GB W6 on the host and
+     Noto Sans CJK SC Bold in the container. Homebrew's ffmpeg has no
+     `drawtext` or libass, and neither font can draw emoji.
    - Music is levelled to -20 LUFS under nature and -30 LUFS under speech,
      where it is also ducked by a sidechain compressor.
    - The mix is normalised to -14 LUFS, what YouTube plays at.
@@ -168,6 +233,29 @@ adds captions and playlists. A failure in any of those extras only warns, since
 the video is already up. It then records the `videoId`, moves the folder to
 `uploaded/`, and moves the sources to `inbox/done/`. It refuses a folder that
 already has a `videoId`.
+
+### Listening
+
+Claude can't take audio as input, so `listen` has Gemini listen instead.
+`beats` measures where the music changes; `listen` says what it sounds like:
+mood, genre, instruments, vocals, energy, the track section by section, how it
+ends, and what footage it suits or doesn't. It runs on the host, as it is only
+an HTTP call. Set `GEMINI_API_KEY`, and set `YTB_LISTEN_MODEL` to change the
+model from `gemini-flash-latest`.
+
+- **Only Audio Library tracks are sent to Google.** The command reads only the
+  music folder. Don't extend it to the owner's own recordings without asking.
+- **Each track is compressed first**, to 64 kbit/s mono MP3, so even a long
+  track fits in one request without the Files API. A 3-minute track is about
+  6,000 audio tokens, a fraction of a cent.
+- **Its section times are rough.** On its first test, Gemini placed sections
+  past the end of the track, in even ~21 s steps. It is now told the
+  track's length, and sections are clamped to it. Take timing from `beats`,
+  and the character of the music from `listen`.
+- **The key** is read from `GEMINI_API_KEY`, or else from `~/ws/kj/.env`
+  (`YTB_GEMINI_ENV` names another file), so it is never copied here.
+- **A description is cached** as `<track>.listen.json`, with the model that
+  made it, so each track is heard once. Pass `--again` to redo it.
 
 ## Commands
 

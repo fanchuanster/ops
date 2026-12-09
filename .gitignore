@@ -279,3 +279,5 @@ openspec/
 
 # macOS Finder metadata
 .DS_Store
+
+.playwright-mcp/

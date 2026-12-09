@@ -126,7 +126,7 @@ function owned(music, track) {
   const stem = `${track.title} - ${track.artist}.`.replace(/[\/\\:*?"<>|]/g, "_")
   for (const mood of readdirSync(music, { withFileTypes: true })) {
     if (!mood.isDirectory() || mood.name.startsWith(".")) continue
-    const hit = readdirSync(join(music, mood.name)).find((name) => name.startsWith(stem) && !name.endsWith(".txt"))
+    const hit = readdirSync(join(music, mood.name)).find((name) => name.startsWith(stem) && !/\.(txt|json)$/.test(name))
     if (hit) return join(mood.name, hit)
   }
   return null
