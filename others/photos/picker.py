@@ -1,46 +1,146 @@
-import json, logging, sys, time, pathlib, requests
-from google_auth_oauthlib.flow import InstalledAppFlow
-from google.oauth2.credentials import Credentials
+import argparse
+import json
+import logging
+import pathlib
+import time
+
+import requests
 from google.auth.transport.requests import Request
+from google.oauth2.credentials import Credentials
+from google_auth_oauthlib.flow import InstalledAppFlow
 
 SECRETS = pathlib.Path.home() / "ws/ops/others/ytb/.secrets"
 TOKEN = SECRETS / "token_dong_picker.json"
 SCOPES = ["https://www.googleapis.com/auth/photospicker.mediaitems.readonly", "openid", "https://www.googleapis.com/auth/userinfo.profile"]
-logger = logging.getLogger("photos.picker")
 API = "https://photospicker.googleapis.com/v1"
 STATE = SECRETS / "picker_session.json"
+TIMEOUT = 60
+DEFAULT_POLL_SECONDS = 5.0
+DEFAULT_PICK_SECONDS = 1800.0
+logger = logging.getLogger("photos.picker")
 
-def creds():
+
+class PickerError(RuntimeError):
+    pass
+
+
+def duration_seconds(value: str | None, default: float) -> float:
+    if not value or not value.endswith("s"):
+        return default
+    try:
+        return float(value[:-1])
+    except ValueError:
+        return default
+
+
+def unique_name(filename: str, item_id: str, taken: set[str]) -> str:
+    if filename not in taken:
+        return filename
+    path = pathlib.PurePath(filename)
+    return f"{path.stem}_{item_id[:12]}{path.suffix}"
+
+
+def creds() -> Credentials:
     c = Credentials.from_authorized_user_file(str(TOKEN), SCOPES)
     if not c.valid:
         c.refresh(Request())
         TOKEN.write_text(c.to_json())
     return c
 
-def hdr():
+
+def hdr() -> dict:
     return {"Authorization": f"Bearer {creds().token}"}
 
-logging.basicConfig(level=logging.INFO, format="%(message)s")
-cmd = sys.argv[1]
-if cmd == "auth":
+
+def api_get(path: str, **params) -> dict:
+    r = requests.get(f"{API}/{path}", headers=hdr(), params=params, timeout=TIMEOUT)
+    r.raise_for_status()
+    return r.json()
+
+
+def auth() -> None:
     flow = InstalledAppFlow.from_client_secrets_file(str(SECRETS / "client_secret.json"), SCOPES)
     c = flow.run_local_server(port=8765, open_browser=False, authorization_prompt_message="AUTH_URL {url}", prompt="consent", access_type="offline")
     TOKEN.write_text(c.to_json())
-    logger.info("signed in as %s", requests.get("https://openidconnect.googleapis.com/v1/userinfo", headers={"Authorization": f"Bearer {c.token}"}).json().get("name"))
-elif cmd == "session":
-    r = requests.post(f"{API}/sessions", headers=hdr(), json={}); r.raise_for_status()
-    STATE.write_text(r.text); logger.info("%s", r.json()["pickerUri"])
-elif cmd == "fetch":
-    out = pathlib.Path(sys.argv[2]); sid = json.loads(STATE.read_text())["id"]
-    while not requests.get(f"{API}/sessions/{sid}", headers=hdr()).json().get("mediaItemsSet"):
-        time.sleep(5)
-    items = requests.get(f"{API}/mediaItems", headers=hdr(), params={"sessionId": sid, "pageSize": 100}).json()["mediaItems"]
-    for it in items:
-        f = it["mediaFile"]; suffix = "=dv" if it["type"] == "VIDEO" else "=d"
-        dest = out / f["filename"]
-        with requests.get(f["baseUrl"] + suffix, headers=hdr(), stream=True) as r:
-            r.raise_for_status()
-            with open(dest, "wb") as fh:
-                for chunk in r.iter_content(1 << 20): fh.write(chunk)
-        logger.info("%s %s %s", dest, it["type"], it.get("createTime"))
-    requests.delete(f"{API}/sessions/{sid}", headers=hdr())
+    r = requests.get("https://openidconnect.googleapis.com/v1/userinfo", headers={"Authorization": f"Bearer {c.token}"}, timeout=TIMEOUT)
+    r.raise_for_status()
+    logger.info("signed in as %s", r.json().get("name"))
+
+
+def new_session() -> None:
+    r = requests.post(f"{API}/sessions", headers=hdr(), json={}, timeout=TIMEOUT)
+    r.raise_for_status()
+    STATE.write_text(r.text)
+    logger.info("%s", r.json()["pickerUri"])
+
+
+def wait_for_pick(sid: str) -> None:
+    session = api_get(f"sessions/{sid}")
+    polling = session.get("pollingConfig", {})
+    interval = duration_seconds(polling.get("pollInterval"), DEFAULT_POLL_SECONDS)
+    deadline = time.monotonic() + duration_seconds(polling.get("timeoutIn"), DEFAULT_PICK_SECONDS)
+    while not session.get("mediaItemsSet"):
+        if time.monotonic() > deadline:
+            raise PickerError(f"nothing was picked in session {sid} before it timed out; start a new one with `session`")
+        time.sleep(interval)
+        session = api_get(f"sessions/{sid}")
+
+
+def picked_items(sid: str) -> list[dict]:
+    items, token = [], None
+    while True:
+        params = {"sessionId": sid, "pageSize": 100} | ({"pageToken": token} if token else {})
+        page = api_get("mediaItems", **params)
+        items.extend(page.get("mediaItems", []))
+        token = page.get("nextPageToken")
+        if not token:
+            return items
+
+
+def download(item: dict, dest: pathlib.Path) -> None:
+    f = item["mediaFile"]
+    suffix = "=dv" if item["type"] == "VIDEO" else "=d"
+    with requests.get(f["baseUrl"] + suffix, headers=hdr(), stream=True, timeout=TIMEOUT) as r:
+        r.raise_for_status()
+        with open(dest, "wb") as fh:
+            fh.writelines(r.iter_content(1 << 20))
+
+
+def fetch(out: pathlib.Path) -> None:
+    if not STATE.exists():
+        raise PickerError("no picker session; start one with `session`")
+    sid = json.loads(STATE.read_text())["id"]
+    out.mkdir(parents=True, exist_ok=True)
+    wait_for_pick(sid)
+    items = picked_items(sid)
+    taken: set[str] = set()
+    for item in items:
+        name = unique_name(item["mediaFile"]["filename"], item["id"], taken)
+        taken.add(name)
+        download(item, out / name)
+        logger.info("%s %s %s", out / name, item["type"], item.get("createTime"))
+    r = requests.delete(f"{API}/sessions/{sid}", headers=hdr(), timeout=TIMEOUT)
+    r.raise_for_status()
+    STATE.unlink(missing_ok=True)
+    logger.info("downloaded %d item(s); session closed", len(items))
+
+
+def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    parser = argparse.ArgumentParser(description="Download items the owner picks in Google Photos through the Picker API")
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("auth", help="sign in and store the picker token")
+    commands.add_parser("session", help="start a picker session and print its link")
+    fetch_parser = commands.add_parser("fetch", help="wait for the pick, download every item, close the session")
+    fetch_parser.add_argument("out", type=pathlib.Path)
+    args = parser.parse_args()
+    if args.command == "auth":
+        auth()
+    elif args.command == "session":
+        new_session()
+    else:
+        fetch(args.out)
+
+
+if __name__ == "__main__":
+    main()

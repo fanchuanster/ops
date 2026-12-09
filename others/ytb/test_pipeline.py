@@ -1,3 +1,5 @@
+import pytest
+
 from pipeline import (
     Clip,
     Plan,
@@ -13,6 +15,7 @@ from pipeline import (
     atempo_chain,
     draft_edit,
     keep_segments,
+    original_volume,
     output_length,
     paced_segments,
     parse_motion,
@@ -266,8 +269,32 @@ def test_music_under_nature_is_louder_and_not_ducked():
     assert "sidechaincompress" not in graph and "loudnorm=I=-20" in graph and "atrim=start=12" in graph
 
 
-def test_nature_keeps_ambient_sound_quieter_by_default():
-    assert draft_edit(plan_for([clip()], kind="nature"))["originalVolume"] == 0.6
+def test_nature_keeps_ambient_sound_quieter_under_music_by_default():
+    assert original_volume({"music": {"track": "calm/a.mp3"}}, "nature") == 0.6
+
+
+def test_a_draft_without_music_keeps_the_recording_at_full_loudness():
+    edit = draft_edit(plan_for([clip()], kind="nature"))
+    assert "originalVolume" not in edit
+    assert original_volume(edit, "nature") == 1.0
+
+
+def test_an_explicit_original_volume_wins_over_the_kind_default():
+    assert original_volume({"music": None, "originalVolume": 0.1}, "nature") == 0.1
+
+
+def test_original_volume_above_one_without_music_is_rejected_because_it_clips():
+    with pytest.raises(InvalidEdit, match="clip"):
+        validate_edit({"music": None, "originalVolume": 1.5}, 30.0, False)
+
+
+def test_original_volume_above_one_with_music_is_a_mix_ratio_and_allowed():
+    validate_edit({"music": {"track": "calm/a.mp3"}, "originalVolume": 1.5}, 30.0, True)
+
+
+def test_negative_original_volume_is_rejected():
+    with pytest.raises(InvalidEdit, match="0 or more"):
+        validate_edit({"music": None, "originalVolume": -0.5}, 30.0, False)
 
 
 def test_text_outside_the_video_is_refused():

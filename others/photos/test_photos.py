@@ -90,3 +90,18 @@ def test_episode_respects_the_limit_in_time_order():
     picks = episode_picks(event, 4)
     assert len(picks) == 4
     assert [pick.taken for pick in picks] == sorted(pick.taken for pick in picks)
+
+
+def test_picked_files_with_the_same_name_do_not_overwrite_each_other():
+    from picker import unique_name
+    taken = {"IMG_1234.JPG"}
+    assert unique_name("IMG_1234.JPG", "AF1QipNabcdefghijkl", taken) == "IMG_1234_AF1QipNabcde.JPG"
+    assert unique_name("IMG_9999.JPG", "AF1QipN", taken) == "IMG_9999.JPG"
+
+
+def test_picker_durations_fall_back_when_missing_or_malformed():
+    from picker import duration_seconds
+    assert duration_seconds("5s", 1.0) == 5.0
+    assert duration_seconds("1800.5s", 1.0) == 1800.5
+    assert duration_seconds(None, 7.0) == 7.0
+    assert duration_seconds("soon", 7.0) == 7.0
