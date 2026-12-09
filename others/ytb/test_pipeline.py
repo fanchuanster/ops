@@ -246,9 +246,9 @@ def test_text_never_leaves_the_frame():
     assert text_top(0.0, 100, 1000, False) == 0
 
 
-def test_render_without_music_only_normalises_loudness():
-    graph = render_graph([], None, 30.0, False, 0.6)
-    assert graph.endswith("[orig]loudnorm=I=-14:TP=-1.5:LRA=11[a]") and "volume=0.6" in graph
+def test_render_without_music_scales_the_recording_after_normalising_it():
+    graph = render_graph([], None, 30.0, False, 0.1)
+    assert graph.endswith("[0:a]loudnorm=I=-14:TP=-1.5:LRA=11,volume=0.1[a]")
 
 
 def test_texts_fade_in_and_out_over_their_time():

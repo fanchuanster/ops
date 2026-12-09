@@ -441,10 +441,10 @@ def render_graph(texts: list[dict], music: dict | None, duration: float, speechy
         lines.append(f"{video}[t{index}]overlay=0:0:enable='between(t,{start},{end})'[v{index}]")
         video = f"[v{index}]"
     lines.append(f"{video}format=yuv420p[v]")
-    lines.append(f"[0:a]volume={original_volume:g}[orig]")
     if music is None:
-        lines.append(f"[orig]{FINAL_LOUDNESS}[a]")
+        lines.append(f"[0:a]{FINAL_LOUDNESS},volume={original_volume:g}[a]")
         return ";".join(lines)
+    lines.append(f"[0:a]volume={original_volume:g}[orig]")
     music_input = len(texts) + 1
     fade_out = max(0.0, duration - MUSIC_FADE_OUT)
     lines.append(
