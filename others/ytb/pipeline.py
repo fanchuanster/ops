@@ -462,7 +462,13 @@ def render_graph(texts: list[dict], music: dict | None, duration: float, speechy
 
 
 def draft_edit(plan: Plan) -> dict:
-    return {"music": None, "originalVolume": ORIGINAL_VOLUME_BY_KIND[plan.kind], "texts": []}
+    return {"music": None, "texts": []}
+
+
+def original_volume(edit: dict, kind: str) -> float:
+    if "originalVolume" in edit:
+        return float(edit["originalVolume"])
+    return ORIGINAL_VOLUME_BY_KIND[kind] if edit.get("music") else 1.0
 
 
 class InvalidEdit(ValueError):
@@ -484,6 +490,11 @@ def validate_edit(edit: dict, duration: float, music_exists: bool) -> None:
         anchor = text.get("anchor", "top")
         if not isinstance(anchor, (int, float)) and anchor not in TEXT_ANCHORS:
             raise InvalidEdit(f"text {index} anchor must be one of {', '.join(TEXT_ANCHORS)} or a 0-1 fraction")
+    volume = edit.get("originalVolume", 1.0)
+    if not isinstance(volume, (int, float)) or volume < 0:
+        raise InvalidEdit(f"originalVolume must be a number of 0 or more, not {volume!r}")
+    if not edit.get("music") and volume > 1:
+        raise InvalidEdit(f"originalVolume {volume:g} would clip without music; without music it can only lower the recording (0-1)")
     if edit.get("music") and not music_exists:
         raise InvalidEdit(f"music track {edit['music'].get('track')} not found in the music folder")
 

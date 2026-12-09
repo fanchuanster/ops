@@ -22,6 +22,7 @@ from pipeline import (
     draft_edit,
     draft_meta,
     is_short,
+    original_volume,
     output_length,
     paced_segments,
     reshaped,
@@ -318,7 +319,7 @@ def render_item(root: Path, plan: Plan, work: Path, ready: Path) -> None:
         card = work / f"text_{index}.png"
         text_card(text, plan.width, plan.height, short, card)
         cards.append(card)
-    graph = render_graph(edit.get("texts", []), edit.get("music"), length, plan.trim, edit.get("originalVolume", 1.0))
+    graph = render_graph(edit.get("texts", []), edit.get("music"), length, plan.trim, original_volume(edit, plan.kind))
     logger.info("rendering %d text(s)%s", len(cards), f" with {edit['music']['track']}" if music else "")
     media.render(base, cards, music, graph, plan.bitrate, ready / "video.mp4")
     shutil.rmtree(ready / "candidates", ignore_errors=True)

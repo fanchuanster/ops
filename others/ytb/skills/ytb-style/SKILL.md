@@ -138,6 +138,11 @@ fraction of the short side, default 0.065). Each text fades in and out.
   - The whole mix ends at -14 LUFS.
   - **Adjusting:** `volume` scales the music, `originalVolume` scales the
     recording. Set `originalVolume` to 0 to drop wind or traffic completely.
+  - **`originalVolume` means two things.** With music it is the recording's
+    share of the mix, and the final -14 LUFS absorbs it; left out, nature
+    gets 0.6 and talks 1.0. Without music it lowers the finished video
+    below -14 LUFS, so it must be 0–1 (render refuses more, which would
+    clip); left out, the recording stays at -14 LUFS.
 - **Attribution:** `publish` adds the track's credit text to the description by
   itself.
 
