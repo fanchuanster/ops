@@ -17,6 +17,7 @@ HDR_TRANSFERS = ("arib-std-b67", "smpte2084")
 SILENCE = "silencedetect=n=-35dB:d=0.7"
 MOTION = "scale=160:-2,format=gray,tblend=all_mode=difference,scale=12:-2:flags=area,signalstats,metadata=print:key=lavfi.signalstats.YMAX:file=-"
 BT709 = "h264_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1"
+CLIP_TIMESCALE = 90000
 
 
 class MediaFailed(RuntimeError):
@@ -152,7 +153,7 @@ def encode_clip(clip: Clip, graph: str, bitrate: str, out: Path) -> None:
     run([
         "ffmpeg", "-y", "-v", "error", *device, "-i", clip.path,
         "-filter_complex", graph, "-map", "[v]", "-map", "[a]",
-        *video_codec(gpu, bitrate), "-bsf:v", BT709,
+        *video_codec(gpu, bitrate), "-bsf:v", BT709, "-video_track_timescale", str(CLIP_TIMESCALE),
         "-c:a", "pcm_s16le", str(out),
     ])
 
