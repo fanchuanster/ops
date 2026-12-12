@@ -39,7 +39,7 @@ few frames. Then fix it if needed:
 - **Too aggressive**, for example the animal's slow movement is the point: set
   `"pace": false` in `work/<slug>/plan.json` and run `process <name>` again.
 - **Not aggressive enough**: say so, and tune `STILL_MOTION` or `STILL_SPEED` in
-  `pipeline.py`.
+  `others/media/media/pipeline.py`.
 
 ## 2. On-screen text: short, funny, only when it adds something
 

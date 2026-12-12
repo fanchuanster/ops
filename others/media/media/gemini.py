@@ -4,6 +4,8 @@ import os
 import urllib.error
 import urllib.request
 
+from media.profile import setting
+
 ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 DEFAULT_MODEL = "gemini-flash-latest"
 TIMEOUT = 300
@@ -14,7 +16,7 @@ class ListenFailed(RuntimeError):
 
 
 def model() -> str:
-    return os.environ.get("YTB_LISTEN_MODEL", DEFAULT_MODEL)
+    return setting("LISTEN_MODEL", DEFAULT_MODEL)
 
 
 def describe_audio(audio: bytes, mime_type: str, prompt: str, schema: dict) -> str:

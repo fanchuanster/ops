@@ -8,9 +8,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import pillow_heif
-from PIL import Image, ImageFilter, ImageOps
+from PIL import Image, ImageOps
 
 from curate import Item, best_of, bursts, episode_picks, location, split_events
+from media.frame import fill_frame
 
 pillow_heif.register_heif_opener()
 logger = logging.getLogger("photos")
@@ -125,20 +126,9 @@ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.st
 </script></body></html>"""
 
 
-def fill_frame(path: str) -> Image.Image:
-    with Image.open(path) as source:
-        image = ImageOps.exif_transpose(source).convert("RGB")
-    background = ImageOps.fit(image, (WIDTH, HEIGHT)).filter(ImageFilter.GaussianBlur(40))
-    background = Image.blend(background, Image.new("RGB", background.size, "black"), 0.25)
-    foreground = image.copy()
-    foreground.thumbnail((WIDTH, HEIGHT))
-    background.paste(foreground, ((WIDTH - foreground.width) // 2, (HEIGHT - foreground.height) // 2))
-    return background
-
-
 def photo_segment(path: str, out: Path, zoom_in: bool) -> None:
     frame = out.with_suffix(".png")
-    fill_frame(path).resize((WIDTH * 2, HEIGHT * 2), Image.LANCZOS).save(frame)
+    fill_frame(path, (WIDTH, HEIGHT)).resize((WIDTH * 2, HEIGHT * 2), Image.LANCZOS).save(frame)
     frames = int(PHOTO_SECONDS * FPS)
     zoom = "1+0.06*on/{f}".format(f=frames) if zoom_in else "1.06-0.06*on/{f}".format(f=frames)
     pan = f"zoompan=z='{zoom}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s={WIDTH}x{HEIGHT}:fps={FPS}"

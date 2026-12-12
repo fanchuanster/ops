@@ -1,6 +1,8 @@
+from pathlib import Path
+
 import pytest
 
-from pipeline import (
+from media.pipeline import (
     Clip,
     Plan,
     canvas,
@@ -9,8 +11,6 @@ from pipeline import (
     clip_graph,
     filter_path,
     shake_name,
-    draft_meta,
-    is_short,
     InvalidEdit,
     atempo_chain,
     draft_edit,
@@ -29,18 +29,20 @@ from pipeline import (
     slug_for,
     speech_coverage,
     target_fps,
-    thumbnail_filter,
     transcript_lines,
     video_bitrate,
-    reshaped,
-    shaped_canvas,
     video_graph,
     video_codec,
     music_summary,
     quiet_spans,
     parse_listening,
     InvalidListening,
+    shaped_canvas,
+    thumbnail_filter,
+    caption_texts,
+    CAPTION_ANCHOR,
 )
+from media.profile import Profile
 
 
 def clip(**overrides) -> Clip:
@@ -140,28 +142,6 @@ def test_clips_of_another_shape_sit_whole_on_a_blurred_fill():
     assert "boxblur" in graph and "scale=1080:1920:force_original_aspect_ratio=decrease[fg]" in graph and graph.endswith("[vbase]")
 
 
-def test_landscape_that_fits_in_three_minutes_becomes_a_vertical_short():
-    assert shaped_canvas(1920, 1080, 180, True) == (1080, 1920)
-    assert shaped_canvas(3840, 2160, 60, True) == (2160, 3840)
-
-
-def test_landscape_longer_than_a_short_stays_landscape():
-    assert shaped_canvas(1920, 1080, 181, True) == (1920, 1080)
-
-
-def test_short_preference_can_be_turned_off():
-    assert shaped_canvas(1920, 1080, 60, False) == (1920, 1080)
-
-
-def test_portrait_is_already_short_shaped():
-    assert shaped_canvas(1080, 1920, 60, True) == (1080, 1920)
-
-
-def test_reshaping_also_sets_the_bitrate_for_the_new_canvas():
-    plan = reshaped(plan_for([clip(width=1280, height=720)]), 60)
-    assert (plan.width, plan.height, plan.bitrate) == (720, 1280, "7500k")
-
-
 def test_an_untrimmed_clip_passes_straight_through():
     graph = clip_graph(clip(), plan_for([clip()]), [(0.0, 60.0, 1.0)])
     assert "concat" not in graph and graph.endswith("[abase]anull[a]")
@@ -177,24 +157,8 @@ def test_a_clip_without_audio_gets_silence_so_clips_can_be_joined():
     assert graph.split(";")[1].startswith("anullsrc=r=48000:cl=stereo,atrim=duration=5.0")
 
 
-def test_vertical_videos_up_to_three_minutes_are_shorts():
-    assert is_short(1080, 1920, 180)
-    assert not is_short(1080, 1920, 181)
-    assert not is_short(1920, 1080, 30)
-
-
-def test_landscape_thumbnails_are_scaled_and_portrait_ones_get_a_blurred_background():
-    assert thumbnail_filter(3840, 2160) == "scale=1280:720"
-    assert "boxblur" in thumbnail_filter(1080, 1920)
-
-
 def test_transcript_lines_carry_timestamps():
     assert transcript_lines([(65.2, 70, " Hi "), (3700, 3701, "x"), (80, 81, "  ")]) == ["[01:05] Hi", "[1:01:40] x"]
-
-
-def test_draft_meta_is_public_and_tags_shorts():
-    meta = draft_meta(plan_for([clip(width=1080, height=1920)]), 30.0, None, ["/in/a.mov"])
-    assert (meta["privacyStatus"], meta["title"], meta["short"], meta["categoryId"]) == ("public", "walk #Shorts", True, "15")
 
 
 def samples(values_per_second: list[float]) -> list[tuple[float, float]]:
@@ -240,13 +204,8 @@ def test_sped_up_segments_keep_a_constant_frame_rate_and_tempo_audio():
     assert "setpts=(PTS-STARTPTS)/4,fps=30" in graph and "atempo=2.0,atempo=2[at1]" in graph
 
 
-def test_text_on_a_short_stays_above_the_shorts_buttons():
-    assert text_top("bottom", 100, 1280, True) == int(0.72 * 1280 - 50)
-    assert text_top("bottom", 100, 1080, False) == int(0.85 * 1080 - 50)
-
-
 def test_text_never_leaves_the_frame():
-    assert text_top(0.0, 100, 1000, False) == 0
+    assert text_top(0.0, 100, 1000, None) == 0
 
 
 def test_render_without_music_scales_the_recording_after_normalising_it():
@@ -419,3 +378,49 @@ def test_sections_the_model_placed_past_the_end_of_the_track_are_clipped_or_drop
     sections = [{"start": 0, "end": 50, "sound": "a"}, {"start": 50, "end": 150, "sound": "b"}, {"start": 150, "end": 137, "sound": "c"}]
     heard = parse_listening(json.dumps(listened(sections=sections)), "m", 137.4)
     assert [(section["sound"], section["end"]) for section in heard["sections"]] == [("a", 50), ("b", 137.4)]
+
+
+def test_text_without_an_outlet_band_sits_at_its_anchor():
+    assert text_top("bottom", 100, 1080, None) == int(0.85 * 1080 - 50)
+
+
+def test_text_stays_above_an_outlet_band():
+    assert text_top("bottom", 100, 1280, 0.72) == int(0.72 * 1280 - 50)
+
+
+def outlet(aspect: float, up_to: float) -> Profile:
+    return Profile("test", "TEST_DIR", Path("/tmp/test"), aspect, up_to, (1080, 1440), lambda *args: {}, lambda *args: None)
+
+
+def test_landscape_turns_vertical_at_the_outlet_aspect():
+    assert shaped_canvas(1920, 1080, 60, True, outlet(4 / 3, 900)) == (1080, 1440)
+
+
+def test_landscape_longer_than_the_outlet_allows_stays_landscape():
+    assert shaped_canvas(1920, 1080, 901, True, outlet(4 / 3, 900)) == (1920, 1080)
+
+
+def test_thumbnails_take_the_outlet_size():
+    assert thumbnail_filter(1440, 1080, (1440, 1080)) == "scale=1440:1080"
+
+
+def test_each_spoken_segment_becomes_a_caption_low_on_the_frame():
+    texts = caption_texts([(0.5, 2.0, " 你好，RRSP 截止日 "), (2.0, 3.5, "第二句")], 10.0)
+    assert [(text["text"], text["start"], text["end"], text["anchor"]) for text in texts] == [
+        ("你好，RRSP 截止日", 0.5, 2.0, CAPTION_ANCHOR),
+        ("第二句", 2.0, 3.5, CAPTION_ANCHOR),
+    ]
+
+
+def test_captions_skip_silence_and_stay_inside_the_video():
+    texts = caption_texts([(0.0, 1.0, "  "), (9.0, 12.0, "last"), (11.0, 12.0, "after the end")], 10.0)
+    assert [(text["text"], text["end"]) for text in texts] == [("last", 10.0)]
+
+
+def test_captions_drop_emoji_the_font_cannot_draw():
+    assert caption_texts([(0.0, 1.0, "好 😀")], 5.0)[0]["text"] == "好"
+
+
+def test_burned_captions_are_overlaid_like_on_screen_texts():
+    graph = render_graph(caption_texts([(0.5, 2.0, "一"), (2.0, 3.5, "二")], 10.0), None, 10.0, True, 1.0)
+    assert "[1:v]" in graph and "[2:v]" in graph and "between(t,2.0,3.5)" in graph
