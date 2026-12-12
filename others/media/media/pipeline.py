@@ -4,18 +4,16 @@ import re
 from dataclasses import asdict, dataclass
 from datetime import datetime
 
-from listing import DEFAULT_PRIVACY
+from media.profile import Profile
 
 VIDEO_SUFFIXES = (".mov", ".mp4", ".m4v")
 STANDARD_FPS = (24, 25, 30, 50, 60)
 LONG_SIDE_MAX = 3840
-SHORT_MAX_SECONDS = 180
 TALK_COVERAGE = 0.35
 TRIM_PAD = 0.25
 TRIM_MIN_KEEP = 0.3
 TRIM_MIN_RETAINED = 0.2
 THUMB_CANDIDATES = 6
-THUMB_SIZE = (1280, 720)
 STILL_MOTION = 4.5
 STILL_MIN_SECONDS = 3.0
 STILL_MERGE_GAP = 1.0
@@ -26,7 +24,8 @@ ATEMPO_MAX = 2.0
 TEXT_SIZE = 0.065
 TEXT_FADE = 0.2
 TEXT_ANCHORS = {"top": 0.12, "upper": 0.25, "center": 0.5, "lower": 0.68, "bottom": 0.85}
-SHORTS_BOTTOM_LIMIT = 0.72
+CAPTION_ANCHOR = 0.8
+CAPTION_SIZE = 0.05
 MUSIC_LOUDNESS = {True: -30, False: -20}
 MUSIC_FADE_IN = 0.5
 MUSIC_FADE_OUT = 2.0
@@ -34,7 +33,6 @@ ORIGINAL_VOLUME_BY_KIND = {"talk": 1.0, "nature": 0.6, "screen": 1.0}
 FINAL_LOUDNESS = "loudnorm=I=-14:TP=-1.5:LRA=11"
 CAMERA_ASPECTS = (16 / 9, 4 / 3, 1.0)
 ASPECT_TOLERANCE = 0.02
-CATEGORY_BY_KIND = {"talk": "22", "nature": "15", "screen": "28"}
 SHAKE_DETECT = "vidstabdetect=shakiness=8:accuracy=15"
 SHAKE_SMOOTHING = 20
 SHAKE_ZOOM_PERCENT = 8
@@ -115,18 +113,18 @@ def canvas(clips: list[Clip]) -> tuple[int, int]:
     return even(width * scale), even(height * scale)
 
 
-def shaped_canvas(width: int, height: int, length: float, prefer_short: bool) -> tuple[int, int]:
-    if not prefer_short or height >= width or length > SHORT_MAX_SECONDS:
+def shaped_canvas(width: int, height: int, length: float, prefer_short: bool, profile: Profile) -> tuple[int, int]:
+    if not prefer_short or height >= width or length > profile.vertical_up_to:
         return width, height
-    return width_for_vertical(min(width, height))
+    return width_for_vertical(min(width, height), profile.vertical_aspect)
 
 
-def width_for_vertical(short_side: int) -> tuple[int, int]:
-    return even(short_side), even(short_side * 16 / 9)
+def width_for_vertical(short_side: int, aspect: float) -> tuple[int, int]:
+    return even(short_side), even(short_side * aspect)
 
 
-def reshaped(plan: "Plan", length: float) -> "Plan":
-    width, height = shaped_canvas(*canvas(plan.clips), length, plan.prefer_short)
+def reshaped(plan: "Plan", length: float, profile: Profile) -> "Plan":
+    width, height = shaped_canvas(*canvas(plan.clips), length, plan.prefer_short, profile)
     return Plan.from_json(plan.as_json() | {"width": width, "height": height, "bitrate": video_bitrate(width, height)})
 
 
@@ -423,10 +421,10 @@ def text_size(width: int, height: int, scale: float | None) -> int:
     return max(12, int(min(width, height) * (scale or TEXT_SIZE)))
 
 
-def text_top(anchor: str | float, block_height: int, height: int, short: bool) -> int:
+def text_top(anchor: str | float, block_height: int, height: int, bottom_limit: float | None) -> int:
     centre = anchor if isinstance(anchor, (int, float)) else TEXT_ANCHORS[anchor]
-    if short:
-        centre = min(centre, SHORTS_BOTTOM_LIMIT)
+    if bottom_limit is not None:
+        centre = min(centre, bottom_limit)
     top = int(centre * height - block_height / 2)
     return max(0, min(top, height - block_height))
 
@@ -459,6 +457,16 @@ def render_graph(texts: list[dict], music: dict | None, duration: float, speechy
         return ";".join(lines)
     lines.append(f"[orig][music]amix=inputs=2:normalize=0:duration=first,{FINAL_LOUDNESS}[a]")
     return ";".join(lines)
+
+
+def caption_texts(segments: list[tuple[float, float, str]], duration: float) -> list[dict]:
+    texts = []
+    for start, end, text in segments:
+        words = "".join(char for char in text if not has_emoji(char)).strip()
+        start, end = round(max(0.0, start), 2), round(min(end, duration), 2)
+        if words and end > start:
+            texts.append({"text": words, "start": start, "end": end, "anchor": CAPTION_ANCHOR, "size": CAPTION_SIZE})
+    return texts
 
 
 def draft_edit(plan: Plan) -> dict:
@@ -506,17 +514,13 @@ def with_attribution(description: str, attribution: str) -> str:
     return f"{description.rstrip()}\n\n{attribution}" if description.strip() else attribution
 
 
-def is_short(width: int, height: int, duration: float) -> bool:
-    return height >= width and duration <= SHORT_MAX_SECONDS
-
-
 def thumbnail_times(duration: float) -> list[float]:
     step = duration / (THUMB_CANDIDATES + 1)
     return [round(step * index, 3) for index in range(1, THUMB_CANDIDATES + 1)]
 
 
-def thumbnail_filter(width: int, height: int) -> str:
-    target_width, target_height = THUMB_SIZE
+def thumbnail_filter(width: int, height: int, size: tuple[int, int]) -> str:
+    target_width, target_height = size
     if width * target_height == height * target_width:
         return f"scale={target_width}:{target_height}"
     return (
@@ -536,24 +540,3 @@ def timestamp(seconds: float) -> str:
 def transcript_lines(segments: list[tuple[float, float, str]]) -> list[str]:
     return [f"[{timestamp(start)}] {text.strip()}" for start, _, text in segments if text.strip()]
 
-
-def draft_meta(plan: Plan, duration: float, language: str | None, sources: list[str]) -> dict:
-    short = is_short(plan.width, plan.height, duration)
-    title = plan.name if not short else f"{plan.name} #Shorts"
-    return {
-        "title": title[:100],
-        "description": "",
-        "tags": [],
-        "categoryId": CATEGORY_BY_KIND[plan.kind],
-        "privacyStatus": DEFAULT_PRIVACY,
-        "publishAt": None,
-        "selfDeclaredMadeForKids": False,
-        "playlists": [],
-        "notifySubscribers": False,
-        "captionLanguage": language,
-        "kind": plan.kind,
-        "short": short,
-        "duration": round(duration, 1),
-        "sources": sources,
-        "videoId": None,
-    }

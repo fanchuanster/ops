@@ -11,7 +11,10 @@ for arg in "$@"; do
   esac
 done
 case "$command" in
-  process|render|beats|box) [ -z "${YTB_NATIVE:-}" ] && exec "$here/box" "$@" ;;
+  process|render|beats|box)
+    if [ -z "${YTB_NATIVE:-}" ]; then
+      MEDIA_OUTLET="$here" MEDIA_ROOT_VARIABLE=YTB_DIR MEDIA_ROOT="${YTB_DIR:-$HOME/Movies/Youtube}" exec "$here/../media/box" edit.py "$@"
+    fi ;;
   listen)
     if [ -z "${GEMINI_API_KEY:-}" ] && [ -f "${YTB_GEMINI_ENV:-$HOME/ws/kj/.env}" ]; then
       GEMINI_API_KEY="$(sed -n 's/^[[:space:]]*\(export[[:space:]]\{1,\}\)\{0,1\}GEMINI_API_KEY=//p' "${YTB_GEMINI_ENV:-$HOME/ws/kj/.env}" | tail -1 | sed -e 's/[[:space:]]\{1,\}#.*$//' -e 's/[[:space:]]*$//' | tr -d "\"'\r")"

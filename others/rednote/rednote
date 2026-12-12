@@ -1,0 +1,14 @@
+#!/bin/sh
+here="$(dirname "$(realpath "$0")")"
+command=""
+for arg in "$@"; do
+  case "$arg" in
+    -*) ;;
+    *) command="$arg"; break ;;
+  esac
+done
+case "$command" in
+  process|render|box)
+    MEDIA_OUTLET="$here" MEDIA_ROOT_VARIABLE=REDNOTE_DIR MEDIA_ROOT="${REDNOTE_DIR:-$HOME/Movies/Rednote}" exec "$here/../media/box" edit.py "$@" ;;
+esac
+exec "$here/.venv/bin/python" "$here/rednote.py" "$@"

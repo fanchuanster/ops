@@ -12,9 +12,10 @@ RUN pip install --no-cache-dir -r /tmp/requirements-edit.txt
 ENV HOME=/tmp \
     NUMBA_CACHE_DIR=/tmp/numba \
     MPLCONFIGDIR=/tmp/matplotlib \
-    YTB_FONT=/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc \
-    YTB_FONT_INDEX=2 \
-    YTB_WHISPER_MODELS=/models \
+    MEDIA_FONT=/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc \
+    MEDIA_FONT_INDEX=2 \
+    MEDIA_WHISPER_MODELS=/models \
+    PYTHONPATH=/engine \
     PYTHONDONTWRITEBYTECODE=1
 WORKDIR /app
-ENTRYPOINT ["python", "/app/ytb.py"]
+ENTRYPOINT ["python"]

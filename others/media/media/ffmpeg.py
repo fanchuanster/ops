@@ -1,22 +1,23 @@
 import json
 import logging
-import os
 import subprocess
 from datetime import datetime, timezone
 from functools import cache
 from pathlib import Path
 
-from pipeline import SHAKE_DETECT, Clip, filter_path, parse_motion, parse_silences, thumbnail_filter, video_codec
+from media.pipeline import SHAKE_DETECT, Clip, filter_path, parse_motion, parse_silences, thumbnail_filter, video_codec
+from media.profile import setting
 
-logger = logging.getLogger("ytb.media")
+logger = logging.getLogger("media.ffmpeg")
 
-MODELS = Path(os.environ.get("YTB_WHISPER_MODELS", Path.home() / ".cache" / "whisper"))
+MODELS = Path(setting("WHISPER_MODELS", str(Path.home() / ".cache" / "whisper")))
 WHISPER_MODEL = MODELS / "ggml-large-v3-turbo.bin"
 VAD_MODEL = MODELS / "ggml-silero-v5.1.2.bin"
 HDR_TRANSFERS = ("arib-std-b67", "smpte2084")
 SILENCE = "silencedetect=n=-35dB:d=0.7"
 MOTION = "scale=160:-2,format=gray,tblend=all_mode=difference,scale=12:-2:flags=area,signalstats,metadata=print:key=lavfi.signalstats.YMAX:file=-"
 BT709 = "h264_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1"
+CLIP_TIMESCALE = 90000
 
 
 class MediaFailed(RuntimeError):
@@ -115,7 +116,7 @@ def duration(path: Path) -> float:
 
 def transcribe(source: Path, out_base: Path) -> tuple[list[tuple[float, float, str]], str | None]:
     if not WHISPER_MODEL.exists() or not VAD_MODEL.exists():
-        raise MediaFailed(f"whisper models missing in {MODELS}; see others/ytb/README.md, Pipeline")
+        raise MediaFailed(f"whisper models missing in {MODELS}; see others/media/README.md, Whisper")
     wav = out_base.with_suffix(".wav")
     run(["ffmpeg", "-y", "-v", "error", "-i", str(source), "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(wav)])
     run([
@@ -152,7 +153,7 @@ def encode_clip(clip: Clip, graph: str, bitrate: str, out: Path) -> None:
     run([
         "ffmpeg", "-y", "-v", "error", *device, "-i", clip.path,
         "-filter_complex", graph, "-map", "[v]", "-map", "[a]",
-        *video_codec(gpu, bitrate), "-bsf:v", BT709,
+        *video_codec(gpu, bitrate), "-bsf:v", BT709, "-video_track_timescale", str(CLIP_TIMESCALE),
         "-c:a", "pcm_s16le", str(out),
     ])
 
@@ -179,10 +180,10 @@ def render(base: Path, cards: list[Path], music: Path | None, graph: str, bitrat
     ])
 
 
-def thumbnail(video: Path, at: float, width: int, height: int, out: Path) -> None:
+def thumbnail(video: Path, at: float, width: int, height: int, size: tuple[int, int], out: Path) -> None:
     run([
         "ffmpeg", "-y", "-v", "error", "-ss", str(at), "-i", str(video),
-        "-vf", f"thumbnail=30,{thumbnail_filter(width, height)}", "-frames:v", "1", "-q:v", "3", str(out),
+        "-vf", f"thumbnail=30,{thumbnail_filter(width, height, size)}", "-frames:v", "1", "-q:v", "3", str(out),
     ])
 
 

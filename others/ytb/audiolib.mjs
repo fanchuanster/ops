@@ -1,97 +1,20 @@
 #!/usr/bin/env node
-import { spawn } from "node:child_process"
 import { mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
+import { connect, ensureChrome, evaluate, pageTarget, pressKey, sleep, waitFor } from "../media/chrome.mjs"
 
 const PORT = 9334
 const PROFILE = join(homedir(), ".cache", "claude-chrome-youtube")
-const CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 const FREE_LICENSE = "YouTube Audio Library License"
 const LOGIN_REQUIRED = 3
 const NO_ACCESS = 4
 const ROWS = "[...document.querySelectorAll('ytmus-library-row')].filter((r) => r.offsetParent !== null)"
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
-
 function option(name) {
   const i = process.argv.indexOf(name)
   if (i === -1 || !process.argv[i + 1]) throw new Error(`usage: audiolib.mjs --channel <id> --music <dir>`)
   return process.argv[i + 1]
-}
-
-async function devtoolsUp() {
-  try {
-    return (await fetch(`http://127.0.0.1:${PORT}/json/version`)).ok
-  } catch {
-    return false
-  }
-}
-
-async function ensureChrome(url) {
-  if (await devtoolsUp()) return
-  mkdirSync(PROFILE, { recursive: true })
-  spawn(CHROME, [`--user-data-dir=${PROFILE}`, `--remote-debugging-port=${PORT}`, "--no-first-run", url], {
-    detached: true,
-    stdio: "ignore",
-  }).unref()
-  for (let i = 0; i < 30; i++) {
-    await sleep(500)
-    if (await devtoolsUp()) return
-  }
-  throw new Error("Chrome did not open its debugging port")
-}
-
-async function pageTarget(url) {
-  const targets = await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json()
-  const existing = targets.find((t) => t.type === "page" && t.url.includes("studio.youtube.com"))
-  if (existing) return existing
-  return (await fetch(`http://127.0.0.1:${PORT}/json/new?${encodeURIComponent(url)}`, { method: "PUT" })).json()
-}
-
-function connect(wsUrl) {
-  const ws = new WebSocket(wsUrl)
-  let seq = 0
-  const pending = new Map()
-  const listeners = []
-  ws.onmessage = (event) => {
-    const msg = JSON.parse(event.data)
-    if (msg.id && pending.has(msg.id)) {
-      const { resolve, reject } = pending.get(msg.id)
-      pending.delete(msg.id)
-      if (msg.error) reject(new Error(msg.error.message))
-      else resolve(msg.result)
-      return
-    }
-    for (const fn of listeners) fn(msg)
-  }
-  const send = (method, params = {}) =>
-    new Promise((resolve, reject) => {
-      const id = ++seq
-      pending.set(id, { resolve, reject })
-      ws.send(JSON.stringify({ id, method, params }))
-    })
-  const opened = new Promise((resolve, reject) => {
-    ws.onopen = resolve
-    ws.onerror = reject
-  })
-  return { opened, send, on: (fn) => listeners.push(fn), close: () => ws.close() }
-}
-
-async function evaluate(cdp, expression) {
-  const { result, exceptionDetails } = await cdp.send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true })
-  if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text)
-  return result.value
-}
-
-async function waitFor(cdp, expression, timeoutMs) {
-  const deadline = Date.now() + timeoutMs
-  while (Date.now() < deadline) {
-    const value = await evaluate(cdp, expression)
-    if (value) return value
-    await sleep(500)
-  }
-  return null
 }
 
 async function openStarred(cdp, url) {
@@ -153,8 +76,7 @@ async function attribution(cdp, index) {
     `[...document.querySelectorAll("#attribution-info")].find((e) => e.offsetParent !== null)?.innerText.trim() ?? ""`,
     8000,
   )
-  await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 })
-  await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 })
+  await pressKey(cdp, "Escape")
   if (!text) throw new Error("no attribution text in the licence popup")
   return text
 }
@@ -216,8 +138,8 @@ async function main() {
   const music = option("--music")
   mkdirSync(music, { recursive: true })
   const url = `https://studio.youtube.com/channel/${channel}/music`
-  await ensureChrome(url)
-  const cdp = connect((await pageTarget(url)).webSocketDebuggerUrl)
+  await ensureChrome({ port: PORT, profile: PROFILE, url })
+  const cdp = connect((await pageTarget({ port: PORT, host: "studio.youtube.com", url })).webSocketDebuggerUrl)
   await cdp.opened
   try {
     const opened = await openStarred(cdp, url)
