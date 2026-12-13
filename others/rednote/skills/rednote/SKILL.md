@@ -40,7 +40,23 @@ Everything lives under `~/Movies/Rednote` (or `$REDNOTE_DIR`):
    mishears tax words: "RRSP" came out as "R.R.S.T." and 供款 as 公款. Fix
    every segment's `text`, then `rednote render <slug>`.
 2. Write `title`, `body` and `topics` into `ready/<slug>/note.json`.
-3. Look at `thumbnail.jpg`. It becomes the cover.
+3. Edit by the `rednote-style` skill's editing rules: check the pacing, add
+   short funny Chinese texts to `edit.json`, set the chosen sound's
+   `"tempo"` if it will have one, render, and look at a frame for each text.
+4. Look at `thumbnail.jpg`. It becomes the cover.
+
+### Music
+
+Suggest sounds from `~/Movies/Rednote/app-sounds.md`, first the ones heard on
+notes the owner liked, then the top 100 and the 2026 list, matched by mood. Under
+a talking video, suggest only 纯音乐 tracks. You can't hear them, so choose by
+title, mood and fit, say so, and give the listen link. When the owner sends a
+note whose sound they like, add a row to that file.
+
+Never mix a song into `video.mp4`: the app licenses its library only inside
+the app. The creator site has no music, so `rednote publish` posts the note
+without a sound. A note with a sound is posted by the owner from the phone
+after approval, and does not go through `publish`.
 
 ## Image notes
 
