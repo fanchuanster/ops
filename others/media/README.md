@@ -26,6 +26,30 @@ The engine never imports an outlet. An outlet passes in a `Profile`
 - `media/gemini.py`: `listen`, Gemini describing a music track.
 - `Dockerfile`, `requirements-edit.txt`, `box`: the editing container.
 
+## Cutting to the beat
+
+`process` joins the clips before any music is chosen, so `render` re-cuts them
+when `edit.json` names a `music` track or a `tempo` (`{"bpm", "first"}`, for a
+sound added later in a phone app, which is never a file here). The re-cut
+goes to `clip_N.beat.mov` and `base.beat.mov`, apart from the files `process`
+owns: overwriting those would make the next `process` discard corrected captions.
+Text and caption times stay in `base.mov` time and are mapped at each render.
+
+The cuts stay put, with a warning, when a source recording is gone, when
+`base.mov` is not the length its plan would give, as with one assembled by hand,
+or when the video is stabilized and this ffmpeg has no vidstab. Finding a
+track's beats needs librosa, which only the container has; without it `render`
+warns and leaves the timing alone. `"beatSync": false` turns it off.
+
+ffmpeg's `trim` rounds each end of a segment to the nearest frame, so a real cut
+is longer than the plan's sum, by over a second in a talk with 100 pauses.
+Beats are placed by the rendered length (`rendered_length`), or later cuts would
+drift off them.
+
+`captions.srt` and `transcript.txt` in `ready/` follow the re-cut, so correct
+the words in `work/<slug>/captions.segments.json`: `render` rewrites the `.srt`
+from it whenever the cut moves.
+
 ## Install
 
 Each outlet's venv installs the engine as an editable package, so edits take

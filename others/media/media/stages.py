@@ -33,6 +33,14 @@ from media.pipeline import (
     caption_texts,
     thumbnail_times,
     transcript_lines,
+    beat_grid,
+    fit_to_beats,
+    footage_to_keep,
+    matches_timeline,
+    remap,
+    retimed_segments,
+    retimed_text,
+    srt_text,
 )
 
 logger = logging.getLogger("media.stages")
@@ -40,6 +48,8 @@ logger = logging.getLogger("media.stages")
 KINDS = ("talk", "nature", "screen")
 DEFAULT_THUMBNAIL = 3
 DONE = "done"
+CAPTIONS = "captions.segments.json"
+MOVED_CAPTIONS = "captions.beat.segments.json"
 MUSIC_SUFFIXES = (".mp3", ".m4a", ".wav", ".aac", ".flac", ".ogg")
 
 
@@ -163,34 +173,65 @@ def shake_file(plan: Plan, index: int, work: Path) -> Path | None:
     return shake
 
 
-def encode_parts(plan: Plan, work: Path) -> tuple[list[Path], bool]:
+def source_identity(path: Path) -> str:
+    found = path.stat()
+    return f"{path} {found.st_size} {found.st_mtime_ns}"
+
+
+def encode_parts(plan: Plan, work: Path, joined: Path, fitted: list[list[tuple[float, float, float]]] | None = None) -> list[Path]:
     parts = []
-    changed = False
+    tag = ".beat" if fitted else ""
     for index, clip in enumerate(plan.clips):
-        segments = clip_segments(plan, index, work)
+        segments = fitted[index] if fitted else clip_segments(plan, index, work)
         shake = shake_file(plan, index, work)
-        part = work / f"clip_{index}.mov"
-        recipe = work / f"clip_{index}.graph"
+        part = work / f"clip_{index}{tag}.mov"
+        recipe = work / f"clip_{index}{tag}.graph"
         graph = clip_graph(clip, plan, segments, ffmpeg.hardware_encoder(), str(shake) if shake else None)
-        if not part.exists() or not recipe.exists() or recipe.read_text() != graph:
+        wanted = f"{graph}\n{source_identity(Path(clip.path))}" if fitted else graph
+        if not part.exists() or not recipe.exists() or recipe.read_text() != wanted:
             logger.info("encoding clip %d/%d: %s (%.0fs becomes %.0fs)", index + 1, len(plan.clips), Path(clip.path).name, clip.duration, output_length(segments))
+            recipe.unlink(missing_ok=True)
+            joined.unlink(missing_ok=True)
             ffmpeg.encode_clip(clip, graph, plan.bitrate, part)
-            recipe.write_text(graph)
-            changed = True
+            recipe.write_text(wanted)
         parts.append(part)
-    return parts, changed
+    return parts
 
 
-def make_captions(video: Path, ready: Path, work: Path) -> str | None:
-    segments, language = cached_transcript(video, work / "captions")
+def spoken_segments(cache: Path) -> list[tuple[float, float, str]]:
+    return [tuple(segment) for segment in read_json(cache)["segments"]] if cache.exists() else []
+
+
+def publish_captions(ready: Path, work: Path) -> bool:
+    moved = work / MOVED_CAPTIONS
+    segments = spoken_segments(moved if moved.exists() else work / CAPTIONS)
     lines = transcript_lines(segments)
     if not lines:
         (ready / "captions.srt").unlink(missing_ok=True)
         (ready / "transcript.txt").unlink(missing_ok=True)
-        return None
-    shutil.copyfile(work / "captions.srt", ready / "captions.srt")
+        return False
+    if moved.exists():
+        (ready / "captions.srt").write_text(srt_text(segments), encoding="utf-8")
+    else:
+        shutil.copyfile(work / "captions.srt", ready / "captions.srt")
     (ready / "transcript.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
-    return language
+    return True
+
+
+def make_captions(video: Path, ready: Path, work: Path) -> str | None:
+    _, language = cached_transcript(video, work / "captions")
+    return language if publish_captions(ready, work) else None
+
+
+def move_captions(ready: Path, work: Path, segments: list[tuple[float, float, str]] | None) -> None:
+    moved = work / MOVED_CAPTIONS
+    if segments is None and not moved.exists():
+        return
+    if segments is None:
+        moved.unlink()
+    else:
+        write_json(moved, {"segments": segments})
+    publish_captions(ready, work)
 
 
 def make_thumbnails(video: Path, plan: Plan, ready: Path, profile: Profile) -> None:
@@ -290,10 +331,68 @@ def music_file(root: Path, edit: dict) -> Path | None:
 
 
 def burned_captions(work: Path, length: float, profile: Profile) -> list[dict]:
-    cache = work / "captions.segments.json"
-    if not profile.burn_captions or not cache.exists():
+    return caption_texts(spoken_segments(work / CAPTIONS), length) if profile.burn_captions else []
+
+
+def beat_times(root: Path, edit: dict, length: float) -> list[float]:
+    if edit.get("beatSync") is False:
         return []
-    return caption_texts([tuple(segment) for segment in read_json(cache)["segments"]], length)
+    if edit.get("music"):
+        track = edit["music"]["track"]
+        try:
+            summary = music_beats(root, track)
+        except ffmpeg.AnalysisUnavailable as error:
+            logger.warning("not cutting to the beat: %s", error)
+            return []
+        return beat_grid(summary["beats"], summary["tempo"], edit["music"].get("start", 0), length, ffmpeg.duration(music_path(root, track)))
+    if edit.get("tempo"):
+        return beat_grid([edit["tempo"].get("first", 0.0)], edit["tempo"]["bpm"], 0.0, length)
+    return []
+
+
+def immovable_cuts(plan: Plan, before: list, length: float) -> str | None:
+    if plan.stabilize and not ffmpeg.can_stabilize():
+        return "this ffmpeg has no vidstab and a new cut would lose the stabilization"
+    if not matches_timeline(before, length, plan.fps):
+        return "base.mov was not cut from this plan"
+    return None
+
+
+def beat_fitted_base(plan: Plan, work: Path, beats: list[float], length: float, texts: list[dict]) -> tuple[Path, list, list]:
+    base = work / "base.mov"
+    uncut = [[(0.0, length, 1.0)]]
+    if not beats:
+        return base, uncut, uncut
+    if not all(Path(clip.path).exists() for clip in plan.clips):
+        logger.warning("a source recording is gone, so the cuts stay where they are; only the texts move to the beat")
+        return base, uncut, uncut
+    before = [clip_segments(plan, index, work) for index in range(len(plan.clips))]
+    reason = immovable_cuts(plan, before, length)
+    if reason:
+        logger.warning("%s, so the cuts stay where they are; only the texts move to the beat", reason)
+        return base, uncut, uncut
+    spoken = [] if plan.trim else spoken_segments(work / CAPTIONS)
+    kept = footage_to_keep(before, texts, spoken, plan.fps)
+    after = fit_to_beats(before, [clip.duration for clip in plan.clips], beats, plan.trim, plan.fps, kept)
+    if after == before:
+        return base, before, after
+    fitted = work / "base.beat.mov"
+    parts = encode_parts(plan, work, fitted, after)
+    if not fitted.exists():
+        logger.info("joining clips cut on the beat")
+        ffmpeg.join(parts, fitted)
+    return fitted, before, after
+
+
+def placed_texts(texts: list[dict], move, beats: list[float], length: float) -> list[dict]:
+    placed = []
+    for text in texts:
+        moved = retimed_text(text, move, beats, length)
+        if moved is None:
+            logger.warning("dropped the text %r at %.1fs: its footage was cut away", text["text"], text["start"])
+            continue
+        placed.append(moved)
+    return placed
 
 
 def render_item(root: Path, plan: Plan, work: Path, ready: Path, profile: Profile) -> None:
@@ -301,12 +400,22 @@ def render_item(root: Path, plan: Plan, work: Path, ready: Path, profile: Profil
     if not edit_file.exists():
         write_json(edit_file, draft_edit(plan))
     edit = read_json(edit_file)
-    base = work / "base.mov"
-    length = ffmpeg.duration(base)
+    processed = ffmpeg.duration(work / "base.mov")
     music = music_file(root, edit)
-    validate_edit(edit, length, music is not None and music.exists())
+    validate_edit(edit, processed, music is not None and music.exists())
+    beats = beat_times(root, edit, processed)
+    base, before, after = beat_fitted_base(plan, work, beats, processed, edit.get("texts", []))
+    length = ffmpeg.duration(base)
+    recut = after != before
+    if recut:
+        logger.info("cut on the beat: %.1fs becomes %.1fs", processed, length)
+
+    def move(time: float) -> float:
+        return remap(time, before, after, plan.fps)
+
     bottom_limit = profile.bottom_limit(plan.width, plan.height, length)
-    texts = edit.get("texts", []) + burned_captions(work, length, profile)
+    texts = placed_texts(edit.get("texts", []), move, beats, length)
+    texts += placed_texts(burned_captions(work, processed, profile), move, [], length)
     cards = []
     for index, text in enumerate(texts, start=1):
         card = work / f"text_{index}.png"
@@ -315,6 +424,8 @@ def render_item(root: Path, plan: Plan, work: Path, ready: Path, profile: Profil
     graph = render_graph(texts, edit.get("music"), length, plan.trim, original_volume(edit, plan.kind))
     logger.info("rendering %d text(s)%s", len(cards), f" with {edit['music']['track']}" if music else "")
     ffmpeg.render(base, cards, music, graph, plan.bitrate, ready / "video.mp4")
+    if (work / CAPTIONS).exists():
+        move_captions(ready, work, retimed_segments(spoken_segments(work / CAPTIONS), move, length) if recut else None)
     shutil.rmtree(ready / "candidates", ignore_errors=True)
     (ready / "thumbnail.jpg").unlink(missing_ok=True)
     make_thumbnails(ready / "video.mp4", plan, ready, profile)
@@ -336,14 +447,15 @@ def process_item(name: str, sources: list[Path], root: Path, kind: str | None, p
     ready.mkdir(parents=True, exist_ok=True)
     video = ready / "video.mp4"
     base = work / "base.mov"
-    parts, changed = encode_parts(plan, work)
-    if changed or not base.exists():
+    parts = encode_parts(plan, work, base)
+    rejoined = not base.exists()
+    if rejoined:
+        for stale in (CAPTIONS, MOVED_CAPTIONS, "captions.json", "captions.srt"):
+            (work / stale).unlink(missing_ok=True)
         logger.info("joining clips")
         ffmpeg.join(parts, base)
-        for stale in ("captions.segments.json", "captions.json", "captions.srt"):
-            (work / stale).unlink(missing_ok=True)
     language = make_captions(base, ready, work)
-    if changed or not video.exists():
+    if rejoined or not video.exists():
         render_item(root, plan, work, ready, profile)
     meta = ready / profile.meta_file
     if not meta.exists():

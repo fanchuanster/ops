@@ -38,6 +38,15 @@ from media.pipeline import (
     parse_listening,
     InvalidListening,
     shaped_canvas,
+    beat_grid,
+    fit_to_beats,
+    matches_timeline,
+    remap,
+    retimed_text,
+    retimed_segments,
+    footage_to_keep,
+    rendered_length,
+    srt_text,
     thumbnail_filter,
     caption_texts,
     CAPTION_ANCHOR,
@@ -424,3 +433,161 @@ def test_captions_drop_emoji_the_font_cannot_draw():
 def test_burned_captions_are_overlaid_like_on_screen_texts():
     graph = render_graph(caption_texts([(0.5, 2.0, "一"), (2.0, 3.5, "二")], 10.0), None, 10.0, True, 1.0)
     assert "[1:v]" in graph and "[2:v]" in graph and "between(t,2.0,3.5)" in graph
+
+
+def unmoved(time):
+    return time
+
+
+def test_beat_grid_shifts_by_the_music_start_and_continues_past_the_track():
+    assert beat_grid([1.0, 1.5, 2.0], 120, 1.0, 2.0) == [0.0, 0.5, 1.0, 1.5, 2.0, 2.5]
+
+
+def test_a_cut_between_clips_moves_to_the_nearest_beat_by_shortening_the_clip():
+    fitted = fit_to_beats([[(0.0, 4.3, 1.0)], [(0.0, 3.0, 1.0)]], [4.3, 3.0], [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0], talk=False, fps=30)
+    assert fitted[0] == [(0.0, 4.0, 1.0)]
+    assert fitted[1] == [(0.0, 3.0, 1.0)]
+
+
+def test_a_clip_is_never_lengthened_past_its_footage():
+    assert fit_to_beats([[(0.0, 3.9, 1.0)]], [3.9], [0.0, 4.0], talk=False, fps=30) == [[(0.0, 3.9, 1.0)]]
+
+
+def test_a_talk_cut_reaches_into_the_removed_pause_rather_than_into_words():
+    fitted = fit_to_beats([[(0.0, 1.8, 1.0), (3.0, 5.0, 1.0)]], [5.0], [0.0, 2.0, 4.0], talk=True, fps=30)
+    assert fitted[0][0] == (0.0, 2.0, 1.0)
+
+
+def test_a_talk_cut_shortens_by_no_more_than_the_padding():
+    assert fit_to_beats([[(0.0, 2.6, 1.0)]], [5.0], [0.0, 2.0, 4.0], talk=True, fps=30) == [[(0.0, 2.6, 1.0)]]
+    assert fit_to_beats([[(0.0, 2.2, 1.0)]], [5.0], [0.0, 2.0, 4.0], talk=True, fps=30) == [[(0.0, 2.0, 1.0)]]
+
+
+def test_a_talk_that_runs_to_the_end_of_its_recording_keeps_its_last_words():
+    assert fit_to_beats([[(0.0, 2.2, 1.0)]], [2.2], [0.0, 2.0, 4.0], talk=True, fps=30) == [[(0.0, 2.2, 1.0)]]
+
+
+def test_a_base_assembled_by_hand_does_not_match_the_plan():
+    assert matches_timeline([[(0.0, 4.0, 1.0), (4.0, 12.0, 4.0)]], 6.02, 30)
+    assert not matches_timeline([[(0.0, 90.0, 1.0)]], 58.0, 30)
+
+
+def test_a_speed_ramp_moves_to_the_beat_without_losing_footage():
+    fitted = fit_to_beats([[(0.0, 2.2, 1.0), (2.2, 10.2, 4.0), (10.2, 12.0, 1.0)]], [12.0], [0.0, 2.0, 4.0, 6.0], talk=False, fps=30)
+    assert fitted == [[(0.0, 2.0, 1.0), (2.0, 10.0, 4.0), (10.0, 12.0, 1.0)]]
+
+
+def test_without_beats_the_cut_is_left_alone():
+    clips = [[(0.0, 4.3, 1.0)]]
+    assert fit_to_beats(clips, [4.3], [], talk=False, fps=30) is clips
+
+
+def test_text_times_follow_the_footage_onto_the_new_cut():
+    before = [[(0.0, 4.3, 1.0)], [(0.0, 3.0, 1.0)]]
+    after = [[(0.0, 4.0, 1.0)], [(0.0, 3.0, 1.0)]]
+    assert remap(5.3, before, after, 30) == 5.0
+    assert remap(4.2, before, after, 30) == 4.0
+
+
+def test_on_screen_text_snaps_to_a_beat_within_a_third_of_a_second():
+    text = retimed_text({"text": "x", "start": 1.2, "end": 2.6}, unmoved, [1.0, 2.0, 3.0], 5.0)
+    assert (text["start"], text["end"]) == (1.0, 2.6)
+
+
+def test_captions_are_moved_with_the_footage_but_not_snapped():
+    text = retimed_text({"text": "x", "start": 1.2, "end": 2.6}, unmoved, [], 5.0)
+    assert (text["start"], text["end"]) == (1.2, 2.6)
+
+
+def test_a_tempo_outside_a_musical_range_is_refused():
+    with pytest.raises(InvalidEdit):
+        validate_edit({"texts": [], "tempo": {"bpm": 500}}, 10, False)
+    with pytest.raises(InvalidEdit):
+        validate_edit({"texts": [], "tempo": {"bpm": 96, "first": -1}}, 10, False)
+    validate_edit({"texts": [], "tempo": {"bpm": 96, "first": 0.2}}, 10, False)
+
+
+def test_a_track_without_a_detectable_beat_gives_no_grid():
+    assert beat_grid([], 0.0, 0.0, 10.0) == []
+
+
+def test_a_short_caption_keeps_its_length():
+    assert retimed_text({"text": "x", "start": 1.0, "end": 1.2}, unmoved, [], 5.0)["end"] == 1.2
+
+
+def test_a_looped_track_restarts_its_own_beats():
+    assert beat_grid([0.4, 1.0, 1.6], 100, 0.0, 4.0, track_length=2.2) == [0.4, 1.0, 1.6, 2.6, 3.2, 3.8]
+
+
+def test_a_looped_track_counts_from_where_the_music_starts():
+    assert beat_grid([0.4, 1.0, 1.6], 100, 1.0, 2.0, track_length=2.2) == [0.0, 0.6, 1.6, 2.2]
+
+
+def test_a_rounded_end_still_counts_as_speech_to_the_end_of_the_recording():
+    clips = [[(0.0, 12.2, 1.0)]]
+    assert fit_to_beats(clips, [12.2004], [0.0, 12.0], talk=True, fps=30) == clips
+
+
+def test_a_speed_change_is_not_dragged_to_a_late_first_beat():
+    clips = [[(0.0, 2.2, 1.0), (2.2, 22.2, 4.0), (22.2, 30.0, 1.0)]]
+    assert fit_to_beats(clips, [30.0], [5.0, 5.6], talk=False, fps=30)[0][0] == (0.0, 2.2, 1.0)
+
+
+def test_a_sped_up_stretch_reaches_at_most_a_second_into_the_action():
+    fitted = fit_to_beats([[(0.0, 8.0, 4.0), (8.0, 20.0, 1.0)]], [20.0], [2.9], talk=False, fps=30)
+    assert fitted[0][0] == (0.0, 8.0, 4.0)
+
+
+def test_a_remark_at_the_end_of_a_walk_is_kept():
+    clips = [[(0.0, 4.9, 1.0)]]
+    kept = footage_to_keep(clips, [], [(4.1, 4.9, "look")], 30)
+    assert fit_to_beats(clips, [4.9], [0.0, 4.0], False, 30, kept)[0][0][1] == pytest.approx(4.9, abs=0.002)
+
+
+def test_speech_across_a_cut_keeps_the_end_of_the_first_clip():
+    kept = footage_to_keep([[(0.0, 4.0, 1.0)], [(0.0, 3.0, 1.0)]], [], [(3.5, 5.0, "and then")], 30)
+    assert kept == pytest.approx([4.0, 1.0], abs=0.002)
+
+
+def test_a_punchline_at_the_end_keeps_its_footage_and_its_length():
+    clips = [[(0.0, 10.3, 1.0)]]
+    punchline = {"text": "x", "start": 9.8, "end": 10.3}
+    beats = [float(beat) for beat in range(12)]
+    kept = footage_to_keep(clips, [punchline], [], 30)
+    assert fit_to_beats(clips, [10.3], beats, False, 30, kept) == clips
+    placed = retimed_text(punchline, unmoved, beats, 10.3)
+    assert (placed["start"], placed["end"]) == (9.8, 10.3)
+
+
+def test_a_text_around_one_beat_keeps_its_length():
+    placed = retimed_text({"text": "x", "start": 4.7, "end": 5.3}, unmoved, [4.0, 5.0, 6.0], 20.0)
+    assert (placed["start"], placed["end"]) == (5.0, 5.6)
+
+
+def test_a_caption_whose_footage_was_cut_away_is_dropped():
+    before, after = [[(0.0, 5.0, 1.0)], [(0.0, 3.0, 1.0)]], [[(0.0, 4.0, 1.0)], [(0.0, 3.0, 1.0)]]
+
+    def move(time):
+        return remap(time, before, after, 30)
+
+    assert retimed_text({"text": "x", "start": 4.2, "end": 4.8}, move, [], 7.0) is None
+    assert retimed_segments([(4.2, 4.8, "gone"), (5.5, 6.5, "kept")], move, 7.0) == [(4.5, 5.5, "kept")]
+
+
+def test_a_segment_lasts_whole_frames():
+    assert rendered_length((0.01, 1.01, 1.0), 30) == pytest.approx(1.0)
+    assert rendered_length((0.0, 1.02, 1.0), 30) == pytest.approx(31 / 30)
+    assert rendered_length((4.18, 6.15, 1.0), 30) == pytest.approx(2.0)
+    assert rendered_length((0.0, 4.0, 4.0), 30) == 1.0
+
+
+def test_a_cut_made_of_many_rounded_segments_still_matches_its_plan():
+    segments = [(round(index * 2.0, 3), round(index * 2.0 + 1.017, 3), 1.0) for index in range(200)]
+    real = 200 * 31 / 30
+    assert matches_timeline([segments], real, 30)
+
+
+def test_srt_lines_are_numbered_and_timed_to_the_millisecond():
+    assert srt_text([(0.5, 2.0, " one "), (2.0, 2.5, " "), (3661.25, 3662.0, "two")]) == (
+        "1\n00:00:00,500 --> 00:00:02,000\none\n\n2\n01:01:01,250 --> 01:01:02,000\ntwo\n"
+    )

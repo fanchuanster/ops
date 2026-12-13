@@ -115,8 +115,21 @@ fraction of the short side, default 0.065). Each text fades in and out.
     track under a calm scene, or one with a long quiet stretch inside the
     video's length.
   - Set `"start"` to a bar line, where the energy rises, rather than 0 s.
-  - Start and end each on-screen text on a beat near where you wanted it
-    (within about 0.3 s), and put the punchline text on a bar line.
+  - Put the punchline text on a bar line. `render` moves every text's start
+    and end to a beat within 0.3 s by itself.
+- **The cut follows the music.** `render` moves each cut between clips, each
+  speed change and the end of the video onto the nearest beat it can reach,
+  and the texts and captions move with the footage. It drops at most 1 s from
+  the end of a clip, never cuts into words, and keeps the footage under a text.
+  A text whose footage is cut away is dropped with a warning.
+  - **Match the pace too:** a slow track for long, calm shots; a fast one for
+    many short clips. Beat-fitting moves a cut by a fraction of a second, so it
+    can't rescue a track of the wrong energy.
+  - Text times in `edit.json` are those of `work/<slug>/base.mov`, the video
+    before beat-fitting, so they stay right when the track changes.
+  - `"beatSync": false` in `edit.json` leaves the cuts and texts alone.
+  - It needs the original recordings. If one is gone, `render` says so and
+    moves only the texts.
 - **If no track fits, or the folder is empty,** say which mood is missing, and
   ask the owner to star one, then run `ytb music-sync`. Don't publish
   without music unless the owner agrees.
@@ -164,6 +177,13 @@ sound, so:
    file of the same name. Once posted, the mix is fixed: changing it means a new upload.
    Aim for 55–60 s, never over 60: the app adds a sound only to a Short of a
    minute or less, and the owner finds much under a minute too short.
+   Choose the sound before the final render and look up its tempo by title
+   and artist. Put it in `edit.json` as `"tempo": {"bpm": 96, "first": 0}`,
+   `first` being the second of the video where the first beat falls. `render`
+   then cuts to that tempo. This is approximate: the looked-up tempo can be
+   half or double the felt one, and live recordings drift. In the app, drag the
+   sound so a strong beat starts the video, then check that a later cut still
+   lands on the beat.
 2. `ytb phone <slug>` copies the video to `iCloud Drive/YouTube/<slug>.mp4`.
    It skips a render that is already there. This Mac has no Photos library,
    so the video goes through iCloud Drive and the Files app.
