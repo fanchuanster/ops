@@ -24,6 +24,10 @@ class MediaFailed(RuntimeError):
     pass
 
 
+class AnalysisUnavailable(MediaFailed):
+    pass
+
+
 def completed(command: list[str], **options) -> subprocess.CompletedProcess:
     try:
         return subprocess.run(command, capture_output=True, **options)
@@ -160,9 +164,11 @@ def encode_clip(clip: Clip, graph: str, bitrate: str, out: Path) -> None:
 
 def join(parts: list[Path], out: Path) -> None:
     listing = out.with_suffix(".txt")
+    partial = out.with_name(f"{out.stem}.partial{out.suffix}")
     listing.write_text("".join(f"file '{part}'\n" for part in parts), encoding="utf-8")
-    run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(listing), "-c", "copy", str(out)])
+    run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(listing), "-c", "copy", str(partial)])
     listing.unlink()
+    partial.rename(out)
 
 
 def render(base: Path, cards: list[Path], music: Path | None, graph: str, bitrate: str, out: Path) -> None:
@@ -188,8 +194,11 @@ def thumbnail(video: Path, at: float, width: int, height: int, size: tuple[int, 
 
 
 def music_analysis(path: Path) -> tuple[float, list[float], list[float], list[float]]:
-    import librosa
-    import numpy
+    try:
+        import librosa
+        import numpy
+    except ImportError as error:
+        raise AnalysisUnavailable(f"{error.name} is not installed here; finding beats needs the editing container") from None
 
     samples, rate = librosa.load(str(path), sr=22050, mono=True)
     tempo, beat_frames = librosa.beat.beat_track(y=samples, sr=rate)
