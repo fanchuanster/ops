@@ -13,8 +13,9 @@ Request: $ARGUMENTS
 | Action | Status | Skill |
 |---|---|---|
 | Book leave | available | `book-leaves` |
-| Reimbursement | available: wellness (Well+Being Fitness) only | `reimburse-wellness` |
+| Reimbursement | available: wellness (Well+Being Fitness) only; also checks claim status (`--status`) | `reimburse-wellness` |
 | Payslips | available: download the latest and summarise the last pay | `payslips` |
+| R&D ticket | available: Quixy CPE Incident to LRE or QC/ALM | `quixy-ticket` |
 
 ## Behaviour
 

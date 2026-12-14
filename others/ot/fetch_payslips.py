@@ -11,24 +11,16 @@ from playwright.sync_api import sync_playwright
 
 from payslips import NotFetched, latest, pay_date, payslip_name
 
-PORTAL_URL = "https://portal.immedis.com/"
-PORTAL_HOSTS = ("portal.immedis.com", "oneview.ukg.com")
-AUTOMATED_HOSTS = PORTAL_HOSTS + ("login.microsoftonline.com",)
+PORTAL_URL = "https://portal.people.adp.com/oneux/ui/#/pay"
+PORTAL_HOST = "portal.people.adp.com"
+SIGN_IN_HOST = "login.microsoftonline.com"
 PROFILE_DIR = Path(__file__).parent / ".profile"
 PAYSLIP_DIR = Path(__file__).parent / ".payslips"
 SCREENSHOT_DIR = Path(__file__).parents[2] / "tmp"
 DIAGNOSTIC_SHOT = SCREENSHOT_DIR / "ot_payslips_page.png"
 DIAGNOSTIC_TEXT = SCREENSHOT_DIR / "ot_payslips_page.txt"
-PAYSLIPS_LINK = re.compile(r"pay ?slips?", re.IGNORECASE)
-DOWNLOAD_CONTROL = re.compile(r"download|pdf", re.IGNORECASE)
+PAY_DATE_TEXT = re.compile(r"[A-Z][a-z]{2} \d{1,2}, \d{4}")
 NEXT_BUTTON = re.compile(r"^(next|continue|sign in|log ?in)$", re.IGNORECASE)
-ROW_TEXT = """control => {
-  let node = control;
-  for (let depth = 0; node && depth < 8; depth += 1, node = node.parentElement) {
-    if (/20\\d\\d/.test(node.innerText || '')) return node.innerText;
-  }
-  return '';
-}"""
 STEP_MS = 1500
 SIGN_IN_ATTEMPTS = 40
 HEADED_SIGN_IN_ATTEMPTS = 200
@@ -37,12 +29,12 @@ DEFAULT_COUNT = 2
 logger = logging.getLogger("ot.fetch_payslips")
 
 
-def on_portal(page: Page) -> bool:
-    return any(host in page.url for host in PORTAL_HOSTS) and "login" not in page.url.lower() and "account" not in page.url.lower()
+def pay_rows(page: Page) -> Locator:
+    return page.locator("li").filter(has_text=PAY_DATE_TEXT).locator("visible=true")
 
 
 def signed_in(page: Page) -> bool:
-    return on_portal(page) and page.get_by_role("link", name=PAYSLIPS_LINK).or_(page.get_by_role("button", name=PAYSLIPS_LINK)).count() > 0
+    return PORTAL_HOST in page.url and pay_rows(page).count() > 0
 
 
 def click_if_shown(page: Page, control: Locator) -> bool:
@@ -54,14 +46,11 @@ def click_if_shown(page: Page, control: Locator) -> bool:
 
 def sign_in(page: Page, user: str, attempts: int) -> None:
     page.goto(PORTAL_URL)
-    host_typed = "\0"
     for _ in range(attempts):
         page.wait_for_timeout(STEP_MS)
         if signed_in(page):
             return
-        if not any(host in page.url for host in AUTOMATED_HOSTS):
-            continue
-        if click_if_shown(page, page.get_by_role("button", name="REJECT", exact=True).locator("visible=true")):
+        if SIGN_IN_HOST not in page.url:
             continue
         if page.get_by_text("Stay signed in?").count() and click_if_shown(page, page.get_by_role("button", name="Yes")):
             continue
@@ -69,52 +58,40 @@ def sign_in(page: Page, user: str, attempts: int) -> None:
         if account.count():
             account.first.click()
             continue
-        if host_typed in page.url:
-            continue
-        email = page.locator("input[type=text]:visible" if any(host in page.url for host in PORTAL_HOSTS) else "input[type=email]:visible")
+        email = page.locator("input[type=email]:visible")
         if email.count() and not email.first.input_value():
             email.first.fill(user)
             page.get_by_role("button", name=NEXT_BUTTON).or_(page.get_by_text("Next", exact=True)).first.click()
-            host_typed = page.url.split("/")[2]
     raise NotFetched(f"sign-in did not reach the payroll portal, stuck at {page.url}; try --headed")
 
 
-def open_payslips(page: Page) -> None:
-    page.get_by_role("link", name=PAYSLIPS_LINK).or_(page.get_by_role("button", name=PAYSLIPS_LINK)).first.click()
-    page.wait_for_timeout(STEP_MS * 2)
+def save(page: Page, row: Locator, target: Path) -> None:
     try:
-        download_controls(page).first.wait_for(timeout=60000)
-    except PlaywrightTimeout as error:
-        raise NotFetched("the payslips page showed no download control") from error
-
-
-def download_controls(page: Page) -> Locator:
-    return page.get_by_role("button", name=DOWNLOAD_CONTROL).or_(page.get_by_role("link", name=DOWNLOAD_CONTROL)).locator("visible=true")
-
-
-def save(page: Page, control: Locator, target: Path) -> None:
-    try:
+        row.click()
+        page.get_by_text("View statement").first.click()
+        page.get_by_text("View current statement").click()
         with page.expect_download(timeout=60000) as download:
-            control.click()
+            page.get_by_role("button", name="Download PDF").click(timeout=60000)
         download.value.save_as(target)
     except PlaywrightTimeout as error:
-        raise NotFetched(f"clicking download did not deliver a file for {target.name}") from error
+        raise NotFetched(f"no statement was delivered for {target.name}") from error
+    page.get_by_role("link", name="Back").or_(page.get_by_role("button", name="Back")).first.click()
+    pay_rows(page).first.wait_for(timeout=60000)
 
 
 def fetch(page: Page, user: str, count: int, attempts: int) -> list[Path]:
     sign_in(page, user, attempts)
-    open_payslips(page)
-    controls = download_controls(page)
-    rows = [(pay_date(control.evaluate(ROW_TEXT)), index) for index, control in enumerate(controls.all())]
-    chosen = latest(rows, count)
+    rows = pay_rows(page)
+    dated = [(pay_date(row.inner_text()), index) for index, row in enumerate(rows.all())]
+    chosen = latest(dated, count)
     if not chosen:
-        raise NotFetched("no dated payslip found on the payslips page")
+        raise NotFetched("no dated pay statement found on the Pay page")
     PAYSLIP_DIR.mkdir(exist_ok=True)
     saved = []
     for day, index in chosen:
         target = PAYSLIP_DIR / payslip_name(day)
         if not target.exists():
-            save(page, controls.nth(index), target)
+            save(page, pay_rows(page).nth(index), target)
         logger.info("Payslip %s: %s", day, target)
         saved.append(target)
     return saved
@@ -128,14 +105,10 @@ def diagnose(page: Page) -> None:
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Download the latest payslips from UKG One View (Immedis)")
+    parser = argparse.ArgumentParser(description="Download the latest payslips from ADP Global Payroll")
     parser.add_argument("--count", type=int, default=DEFAULT_COUNT, help=f"how many recent payslips, default {DEFAULT_COUNT}")
-    parser.add_argument("--email", help="sign in with this email and its own UKG password instead of OT_USERNAME over single sign-on; needs --headed")
     parser.add_argument("--headed", action="store_true", help="show the browser")
-    args = parser.parse_args()
-    if args.email and not args.headed:
-        parser.error("--email signs in with a password typed by a person; add --headed")
-    return args
+    return parser.parse_args()
 
 
 def main() -> None:
@@ -147,7 +120,7 @@ def main() -> None:
         )
         page = context.pages[0] if context.pages else context.new_page()
         try:
-            fetch(page, args.email or os.environ["OT_USERNAME"], args.count, HEADED_SIGN_IN_ATTEMPTS if args.headed else SIGN_IN_ATTEMPTS)
+            fetch(page, os.environ["OT_USERNAME"], args.count, HEADED_SIGN_IN_ATTEMPTS if args.headed else SIGN_IN_ATTEMPTS)
         except NotFetched as error:
             logger.error("not fetched: %s", error)
             diagnose(page)

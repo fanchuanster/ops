@@ -1,6 +1,6 @@
 ---
 name: payslips
-description: Fetch the latest OpenText payslips from UKG One View (Immedis) and summarise the last pay against the one before
+description: Fetch the latest OpenText payslips from ADP Global Payroll and summarise the last pay against the one before
 argument-hint: "[how many recent payslips]"
 ---
 
@@ -31,13 +31,15 @@ Downloads recent payslips through `others/ot/fetch_payslips.py`. Request: $ARGUM
 
 - Payslips are kept in `others\ot\.payslips\` (gitignored) as
   `payslip_<yyyymmdd>.pdf`. One already there is not downloaded again.
-- Fails with exit code 1 when sign-in does not reach the portal, the payslips
-  page has no download control, or a click delivers no file. It then saves
+- Fails with exit code 1 when sign-in does not reach the portal, the Pay page
+  lists no dated statement, or a click delivers no file. It then saves
   `tmp\ot_payslips_page.png` and `tmp\ot_payslips_page.txt`. Read both and
   fix the selectors in `fetch_payslips.py`, recording what you learn in
   `others\ot\PAYSLIPS.md`.
-- Sign-in is single sign-on with `OT_USERNAME`, in the shared
-  `others\ot\.profile`. `--headed` shows the browser if sign-in needs a person.
+- Sign-in is single sign-on, already live in the shared `others\ot\.profile`;
+  `OT_USERNAME` is used only if the session has lapsed. `--headed` shows the
+  browser if sign-in needs a person. A leftover Chrome holding the profile
+  makes the launch fail; stop it by its process id.
 - Payslips are personal financial data: relay figures in the conversation and
   never copy a payslip or its figures into a commit, an artifact or a doc
   unless the user asks.
