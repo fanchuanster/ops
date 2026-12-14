@@ -589,21 +589,29 @@ def text_top(anchor: str | float, block_height: int, height: int, bottom_limit: 
     return max(0, min(top, height - block_height))
 
 
-def render_graph(texts: list[dict], music: dict | None, duration: float, speechy: bool, original_volume: float) -> str:
+def text_lines(texts: list[dict], first_input: int, video: str, name: str = "", fps: int = STANDARD_FPS[2]) -> tuple[list[str], str]:
     lines = []
-    video = "[0:v]"
-    for index, text in enumerate(texts, start=1):
+    for index, text in enumerate(texts, start=first_input):
         start, end = text["start"], text["end"]
         fade_out = max(start, end - TEXT_FADE)
-        lines.append(f"[{index}:v]format=rgba,fade=t=in:st={start}:d={TEXT_FADE}:alpha=1,fade=t=out:st={fade_out}:d={TEXT_FADE}:alpha=1[t{index}]")
-        lines.append(f"{video}[t{index}]overlay=0:0:enable='between(t,{start},{end})'[v{index}]")
-        video = f"[v{index}]"
+        moved = f"fps={fps},{text['motion']}," if text.get("motion") else ""
+        lines.append(f"[{index}:v]format=rgba,{moved and 'format=yuva444p,'}{moved}fade=t=in:st={start}:d={TEXT_FADE}:alpha=1,fade=t=out:st={fade_out}:d={TEXT_FADE}:alpha=1[{name}t{index}]")
+        lines.append(f"{video}[{name}t{index}]overlay=0:0:enable='between(t,{start},{end})'[{name}v{index}]")
+        video = f"[{name}v{index}]"
+    return lines, video
+
+
+def render_graph(
+    texts: list[dict], music: dict | None, duration: float, speechy: bool, original_volume: float,
+    video: str = "[0:v]", audio: str = "[0:a]", first_input: int = 1, fps: int = STANDARD_FPS[2],
+) -> str:
+    lines, video = text_lines(texts, first_input, video, fps=fps)
     lines.append(f"{video}format=yuv420p[v]")
     if music is None:
-        lines.append(f"[0:a]{FINAL_LOUDNESS},volume={original_volume:g}[a]")
+        lines.append(f"{audio}{FINAL_LOUDNESS},volume={original_volume:g}[a]")
         return ";".join(lines)
-    lines.append(f"[0:a]volume={original_volume:g}[orig]")
-    music_input = len(texts) + 1
+    lines.append(f"{audio}volume={original_volume:g}[orig]")
+    music_input = len(texts) + first_input
     fade_out = max(0.0, duration - MUSIC_FADE_OUT)
     lines.append(
         f"[{music_input}:a]atrim=start={music.get('start', 0)},asetpts=PTS-STARTPTS,atrim=duration={duration},"

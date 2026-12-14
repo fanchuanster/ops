@@ -69,7 +69,7 @@ def block_height(text: dict, width: int, height: int) -> int:
     return int(font.size * LINE_SPACING) * len(lines) + stroke * 2
 
 
-def text_card(text: dict, width: int, height: int, bottom_limit: float | None, out: Path) -> None:
+def text_card(text: dict, width: int, height: int, bottom_limit: float | None, out: Path) -> tuple[float, float]:
     font = text_font(width, height, text.get("size"))
     size = font.size
     stroke = max(2, int(size * STROKE_RATIO))
@@ -85,3 +85,6 @@ def text_card(text: dict, width: int, height: int, bottom_limit: float | None, o
         y = top + stroke + row * line_height
         draw.text((x, y), line, font=font, fill=FILL, stroke_width=stroke, stroke_fill=STROKE)
     card.save(out)
+    longest = max(font.getlength(line) for line in lines)
+    middle = min(max(text.get("x", 0.5) * width, longest / 2 + stroke), width - longest / 2 - stroke)
+    return middle, top + block / 2

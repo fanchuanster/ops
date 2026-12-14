@@ -4,6 +4,20 @@ import shutil
 from pathlib import Path
 
 from media import ffmpeg, gemini
+from media.layers import (
+    TEXT_DEFAULTS,
+    Inputs,
+    animated,
+    frame_time,
+    moves,
+    placed,
+    retimed_camera,
+    retimed_keys,
+    retimed_mask,
+    validate_layers,
+    values,
+)
+from media.scene import asset, build_scene, check_clip_lengths, file_identity
 from media.textcard import text_card
 from media.profile import Profile
 from media.pipeline import (
@@ -58,7 +72,7 @@ class NotReady(RuntimeError):
 
 
 def folders(root: Path) -> dict[str, Path]:
-    return {name: root / name for name in ("inbox", "work", "ready", "music")}
+    return {name: root / name for name in ("inbox", "work", "ready", "music", "overlays")}
 
 
 def is_video(path: Path) -> bool:
@@ -173,11 +187,6 @@ def shake_file(plan: Plan, index: int, work: Path) -> Path | None:
     return shake
 
 
-def source_identity(path: Path) -> str:
-    found = path.stat()
-    return f"{path} {found.st_size} {found.st_mtime_ns}"
-
-
 def encode_parts(plan: Plan, work: Path, joined: Path, fitted: list[list[tuple[float, float, float]]] | None = None) -> list[Path]:
     parts = []
     tag = ".beat" if fitted else ""
@@ -187,7 +196,7 @@ def encode_parts(plan: Plan, work: Path, joined: Path, fitted: list[list[tuple[f
         part = work / f"clip_{index}{tag}.mov"
         recipe = work / f"clip_{index}{tag}.graph"
         graph = clip_graph(clip, plan, segments, ffmpeg.hardware_encoder(), str(shake) if shake else None)
-        wanted = f"{graph}\n{source_identity(Path(clip.path))}" if fitted else graph
+        wanted = f"{graph}\n{file_identity(Path(clip.path))}" if fitted else graph
         if not part.exists() or not recipe.exists() or recipe.read_text() != wanted:
             logger.info("encoding clip %d/%d: %s (%.0fs becomes %.0fs)", index + 1, len(plan.clips), Path(clip.path).name, clip.duration, output_length(segments))
             recipe.unlink(missing_ok=True)
@@ -384,15 +393,41 @@ def beat_fitted_base(plan: Plan, work: Path, beats: list[float], length: float, 
     return fitted, before, after
 
 
-def placed_texts(texts: list[dict], move, beats: list[float], length: float) -> list[dict]:
-    placed = []
+def placed_items(texts: list[dict], move, beats: list[float], length: float) -> list[dict]:
+    retimed = []
     for text in texts:
         moved = retimed_text(text, move, beats, length)
         if moved is None:
-            logger.warning("dropped the text %r at %.1fs: its footage was cut away", text["text"], text["start"])
+            logger.warning("dropped %r at %.1fs: its footage was cut away", text.get("text") or text["source"], text["start"])
             continue
-        placed.append(moved)
-    return placed
+        if text.get("keys"):
+            moved["keys"] = retimed_keys(text, moved["start"], move)
+        retimed.append(moved)
+    return retimed
+
+
+def placed_edit(edit: dict, move, beats: list[float], length: float) -> dict:
+    masks = []
+    for mask in edit.get("masks", []):
+        moved = retimed_mask(mask, move, length)
+        if moved is None:
+            logger.warning("dropped the mask at %.1fs: its footage was cut away", mask["start"])
+            continue
+        masks.append(moved)
+    return edit | {
+        "texts": placed_items(edit.get("texts", []), move, beats, length),
+        "overlays": placed_items(edit.get("overlays", []), move, beats, length),
+        "masks": masks,
+        "camera": retimed_camera(edit.get("camera", []), move, beats),
+        "subject": [{**box, "at": move(box["at"])} for box in edit.get("subject", [])],
+    }
+
+
+def text_motion(text: dict, centre: tuple[float, float], fps: int) -> str | None:
+    if not moves(text, TEXT_DEFAULTS, ("scale", "rotate")):
+        return None
+    scale, turn = (animated(values(text, name, TEXT_DEFAULTS), frame_time(fps)) for name in ("scale", "rotate"))
+    return placed(centre, (f"{centre[0]:g}", f"{centre[1]:g}"), scale, turn)
 
 
 def render_item(root: Path, plan: Plan, work: Path, ready: Path, profile: Profile) -> None:
@@ -403,8 +438,10 @@ def render_item(root: Path, plan: Plan, work: Path, ready: Path, profile: Profil
     processed = ffmpeg.duration(work / "base.mov")
     music = music_file(root, edit)
     validate_edit(edit, processed, music is not None and music.exists())
+    validate_layers(edit, processed, lambda name: asset(root, name) is not None)
+    check_clip_lengths(root, edit.get("overlays", []))
     beats = beat_times(root, edit, processed)
-    base, before, after = beat_fitted_base(plan, work, beats, processed, edit.get("texts", []))
+    base, before, after = beat_fitted_base(plan, work, beats, processed, edit.get("texts", []) + edit.get("overlays", []))
     length = ffmpeg.duration(base)
     recut = after != before
     if recut:
@@ -414,16 +451,27 @@ def render_item(root: Path, plan: Plan, work: Path, ready: Path, profile: Profil
         return remap(time, before, after, plan.fps)
 
     bottom_limit = profile.bottom_limit(plan.width, plan.height, length)
-    texts = placed_texts(edit.get("texts", []), move, beats, length)
-    texts += placed_texts(burned_captions(work, processed, profile), move, [], length)
-    cards = []
-    for index, text in enumerate(texts, start=1):
-        card = work / f"text_{index}.png"
-        text_card(text, plan.width, plan.height, bottom_limit, card)
-        cards.append(card)
-    graph = render_graph(texts, edit.get("music"), length, plan.trim, original_volume(edit, plan.kind))
-    logger.info("rendering %d text(s)%s", len(cards), f" with {edit['music']['track']}" if music else "")
-    ffmpeg.render(base, cards, music, graph, plan.bitrate, ready / "video.mp4")
+    placed_layers = placed_edit(edit, move, beats, length)
+    texts = [text for text in placed_layers["texts"] if not text.get("behind")]
+    texts += placed_items(burned_captions(work, processed, profile), move, [], length)
+    drawn = []
+
+    def card(text: dict) -> Path:
+        out = work / f"text_{len(drawn) + 1}.png"
+        text["motion"] = text_motion(text, text_card(text, plan.width, plan.height, bottom_limit, out), plan.fps)
+        drawn.append(out)
+        return out
+
+    inputs = Inputs()
+    scene = build_scene(root, plan, base, work, placed_layers, length, card, inputs)
+    first_input = len(inputs.arguments) + 1
+    for text in texts:
+        inputs.add("-loop", "1", "-i", str(card(text)))
+    onto = {"video": scene.video, "audio": scene.audio} if scene else {}
+    graph = render_graph(texts, edit.get("music"), length, plan.trim, original_volume(edit, plan.kind), **onto, first_input=first_input, fps=plan.fps)
+    layers = ", ".join(f"{len(placed_layers[name])} {name}" for name in ("overlays", "masks", "camera") if placed_layers[name])
+    logger.info("rendering %d text(s)%s%s", len(drawn), f", {layers}" if layers else "", f" with {edit['music']['track']}" if music else "")
+    ffmpeg.render(base, inputs.arguments, music, ";".join([*(scene.lines if scene else []), graph]), plan.bitrate, ready / "video.mp4")
     if (work / CAPTIONS).exists():
         move_captions(ready, work, retimed_segments(spoken_segments(work / CAPTIONS), move, length) if recut else None)
     shutil.rmtree(ready / "candidates", ignore_errors=True)

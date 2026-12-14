@@ -1,6 +1,7 @@
 import json
 import logging
 import subprocess
+from collections.abc import Sequence
 from datetime import datetime, timezone
 from functools import cache
 from pathlib import Path
@@ -151,11 +152,11 @@ def motion(path: Path) -> list[tuple[float, float]]:
     return parse_motion(result.stdout)
 
 
-def encode_clip(clip: Clip, graph: str, bitrate: str, out: Path) -> None:
+def encode_clip(clip: Clip, graph: str, bitrate: str, out: Path, seek: Sequence[str] = (), extra: Sequence[str] = ()) -> None:
     gpu = hardware_encoder()
     device = ["-init_hw_device", "videotoolbox=vt", "-filter_hw_device", "vt"] if clip.hdr and gpu else []
     run([
-        "ffmpeg", "-y", "-v", "error", *device, "-i", clip.path,
+        "ffmpeg", "-y", "-v", "error", *device, *seek, "-i", clip.path, *extra,
         "-filter_complex", graph, "-map", "[v]", "-map", "[a]",
         *video_codec(gpu, bitrate), "-bsf:v", BT709, "-video_track_timescale", str(CLIP_TIMESCALE),
         "-c:a", "pcm_s16le", str(out),
@@ -171,14 +172,12 @@ def join(parts: list[Path], out: Path) -> None:
     partial.rename(out)
 
 
-def render(base: Path, cards: list[Path], music: Path | None, graph: str, bitrate: str, out: Path) -> None:
-    inputs = ["-i", str(base)]
-    for card in cards:
-        inputs += ["-loop", "1", "-i", str(card)]
+def render(base: Path, pictures: list[list[str]], music: Path | None, graph: str, bitrate: str, out: Path) -> None:
+    inputs = ["-i", str(base), *(argument for picture in pictures for argument in picture)]
     if music is not None:
         inputs += ["-stream_loop", "-1", "-i", str(music)]
     video = ["-map", "[v]", *video_codec(hardware_encoder(), bitrate), "-bsf:v", BT709]
-    if not cards:
+    if "[0:v]format=yuv420p[v]" in graph.split(";"):
         graph = ";".join(line for line in graph.split(";") if not line.startswith("[0:v]"))
         video = ["-map", "0:v", "-c:v", "copy"]
     run([

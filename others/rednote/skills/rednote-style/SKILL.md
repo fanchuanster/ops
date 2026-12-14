@@ -52,6 +52,9 @@ The same engine renders both, so the same `edit.json` texts work here. On
 - **Keep text above 82% of the height**, clear of the app's buttons and
   the burned-in captions. Check a frame at the middle of each text after
   rendering, from `ready/<slug>/video.mp4`.
+- **Picture-in-picture, keyframes, masks and cutouts** (画中画、关键帧、蒙版、抠像)
+  follow the same section of `ytb-style`, with files in
+  `~/Movies/Rednote/overlays/`. Text behind the subject also makes a good cover.
 - The humour rules in Voice apply to every line.
 - Music follows the `rednote` skill's Music section, not `ytb-style`'s.
 - **Fit the timing to the sound.** When the note will get a sound in the app,

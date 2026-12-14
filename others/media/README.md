@@ -23,6 +23,10 @@ The engine never imports an outlet. An outlet passes in a `Profile`
 - `media/ffmpeg.py`: ffprobe, ffmpeg and whisper.cpp calls.
 - `media/stages.py`: the stages, `process` and `render`, plus the music folder.
 - `media/textcard.py`: on-screen text drawn with Pillow.
+- `media/layers.py`: pure rules for picture-in-picture, keyframes, masks and
+  cutouts: their fields, validation and filter graphs.
+- `media/scene.py`: draws and prepares those layers; `media/shapes.py` draws
+  the masks, `media/matte.py` cuts a subject out with u2net.
 - `media/gemini.py`: `listen`, Gemini describing a music track.
 - `Dockerfile`, `requirements-edit.txt`, `box`: the editing container.
 
@@ -50,6 +54,55 @@ drift off them.
 the words in `work/<slug>/captions.segments.json`: `render` rewrites the `.srt`
 from it whenever the cut moves.
 
+## Layers: picture-in-picture, keyframes, masks, cutouts
+
+Every one is a field of `edit.json`, drawn by `render`, so `work/<slug>/base.mov`
+never changes. All times are seconds of `base.mov`, as for texts. Positions and
+sizes are fractions of the frame: `x`, `y` are a centre, `width` is of the frame
+width. Unknown fields and impossible values are refused with the reason.
+
+```json
+"overlays": [{"source": "overlays/reaction.mp4", "from": 2, "start": 5, "end": 9,
+  "shape": "circle", "focus": [0.5, 0.3], "border": 0.03, "x": 0.75, "y": 0.2, "width": 0.35, "volume": 0,
+  "keys": [{"at": 5, "y": -0.2}, {"at": 5.6, "y": 0.2}]}],
+"camera": [{"at": 3, "zoom": 1}, {"at": 3.4, "zoom": 1.8, "x": 0.6, "y": 0.4}, {"at": 6, "zoom": 1, "ease": "cut"}],
+"masks": [{"start": 8, "end": 12, "shape": "rounded", "aspect": 2, "x": 0.6, "y": 0.3, "width": 0.2, "effect": "blur"}],
+"subject": [{"at": 13, "x": 0.5, "y": 0.45, "size": 0.45}],
+"texts": [{"text": "谁在看我", "start": 13, "end": 16, "anchor": 0.42, "size": 0.2, "behind": true}]
+```
+
+| Field | Takes |
+|---|---|
+| `overlays` (画中画) | `source` (a video or picture, as a path inside the work root), `from` (start within a clip), `x` `y` `width` `rotate` `opacity`, `aspect` and `focus` (crop to a width/height ratio around a point), `shape`, `feather`, `border` (white), `fade`, `volume` (muted unless set), `cutout`, `behind`, `keys` |
+| `camera` (关键帧) | keyframes of `zoom` (1 or more), `x`, `y`: a punch-in or a slow push on the footage |
+| `masks` (蒙版) | `shape`, `x` `y` `width` `aspect` `rotate` `feather`, `effect` (`blur`, `pixelate`, `dim`, `grey`), `strength`, `outside` (affect everything but the shape), `keys` |
+| `cutout` (抠像), on an overlay | `"subject"`, `{"subject": {"x", "y", "size"}}`, or `{"color": "#00ff00", "similarity", "blend"}` for a green screen |
+| `behind: true`, on a text or overlay | goes behind the footage's own subject |
+| `subject` | where the footage's subject is: a square box, `size` of the frame width, at a time |
+
+- **Shapes** are `rect`, `rounded`, `circle`, `heart`, or a picture in the work
+  root, where white shows. A mask also takes `"shape": "subject"`.
+- **Keyframes** hold their first value before and their last after. Anything
+  an item can animate goes in a key next to `at`; texts animate `scale` and
+  `rotate`. `ease` says how a key is reached: `smooth` (default), `linear`, `cut`.
+- **Order:** footage, masks, camera, things behind the subject, the subject,
+  overlays, texts. Masks therefore stick to the footage when the camera zooms,
+  and overlays and texts don't.
+- **Beat re-cuts** move everything. Overlays snap to a beat like texts do, and
+  so does each camera move. Masks move only with their footage and are never
+  dropped while any of it remains, since one may be hiding a face or a plate.
+- **Moves use the `perspective` filter**, not `zoompan` or `overlay` expressions,
+  which place pictures on whole pixels and judder in slow moves.
+- **A cutout needs a box when the subject is small.** Shown a whole frame, u2net
+  picked a lamp post over the squirrel. With a box about twice the subject's size
+  it was clean, and the box follows the subject from frame to frame. A box that is
+  too tight fails. Give a new box after each cut between clips.
+- **Choice of model:** ISNet took 0.8 s a frame against 0.3 s for u2net, and was
+  no better on a boxed subject. The cutout is averaged over a few frames, which
+  halved the flicker. A furry or dark subject can still lose a part, so look at it.
+- Cutouts and prepared clips are cached in `work/<slug>/` as `matte_*` and
+  `layer_*`. Cutouts need the container, as onnxruntime is only there.
+
 ## Install
 
 Each outlet's venv installs the engine as an editable package, so edits take
@@ -74,11 +127,17 @@ Put `ggml-large-v3-turbo.bin` (from huggingface.co/ggerganov/whisper.cpp) and
 `ggml-silero-v5.1.2.bin` (from huggingface.co/ggml-org/whisper-vad) in
 `~/.cache/whisper`, or set `MEDIA_WHISPER_MODELS` to wherever they are.
 
+## Cutout model
+
+Cutouts of a subject use `u2net.onnx` (Apache-2.0, 176 MB), from
+github.com/danielgatis/rembg/releases/tag/v0.0.0, in the same folder as the whisper
+models.
+
 ## Settings
 
 | Variable | Default | |
 |---|---|---|
-| `MEDIA_WHISPER_MODELS` | `~/.cache/whisper` | whisper and voice-detection models |
+| `MEDIA_WHISPER_MODELS` | `~/.cache/whisper` | whisper, voice-detection and cutout models |
 | `MEDIA_FONT`, `MEDIA_FONT_INDEX` | Hiragino Sans GB W6 on the host, Noto Sans CJK SC Bold in the container | on-screen text |
 | `MEDIA_BOX_MEMORY`, `MEDIA_BOX_CPUS` | `4g`, none | container limits |
 | `MEDIA_LISTEN_MODEL` | `gemini-flash-latest` | the model `listen` uses |
@@ -91,7 +150,7 @@ so existing settings keep working.
 The editing tools run in a Docker image, so the whole pipeline can move to
 another machine with only a checkout and the models. The image holds Debian's
 ffmpeg (with vidstab and zscale), a whisper.cpp built from a pinned tag, OpenCV,
-librosa and Noto Sans CJK. It holds no outlet's API client.
+librosa, onnxruntime and Noto Sans CJK. It holds no outlet's API client.
 
 `box` builds the image `media-edit:<hash>` the first time, and again whenever
 `Dockerfile` or a requirements file changes, because the tag is a hash of those
@@ -138,6 +197,7 @@ argument after the script is `box`, it runs the command that follows (default
   inbox/            a file is one video; a folder is one video joined from its clips
   inbox/done/       sources the outlet has finished with
   music/<mood>/     tracks; <track>.txt beside one holds its attribution
+  overlays/         clips, pictures, stickers and mask shapes for edit.json
   work/<slug>/      plan.json and intermediates; delete a folder to start that video over
   ready/<slug>/     video.mp4 thumbnail.jpg candidates/ captions.srt transcript.txt edit.json meta.json
 ```
@@ -208,7 +268,7 @@ Outlets add their own stages after `ready/`, such as `uploaded/` for YouTube.
      smaller type), for its own time span. Whisper mishears names and numbers,
      so read `transcript.txt` before publishing. To correct a caption, edit
      `work/<slug>/captions.segments.json` and run `render` again.
-   - The video is stream-copied when there are no texts.
+   - The video is stream-copied when there are no texts or layers.
 6. **Captions.** whisper.cpp runs on `base.mov`, before music is added, with
    voice detection on, so ambient noise doesn't turn into invented text. It
    writes `captions.srt` and a timestamped `transcript.txt`. Videos with no
