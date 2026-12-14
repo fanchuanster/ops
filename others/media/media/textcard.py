@@ -1,17 +1,18 @@
-import os
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
-from pipeline import text_size, text_top
+from media.pipeline import text_size, text_top
+from media.profile import setting
 
-FONT = Path(os.environ.get("YTB_FONT", "/System/Library/Fonts/Hiragino Sans GB.ttc"))
-FONT_BOLD_INDEX = int(os.environ.get("YTB_FONT_INDEX", "2"))
+FONT = Path(setting("FONT", "/System/Library/Fonts/Hiragino Sans GB.ttc"))
+FONT_BOLD_INDEX = int(setting("FONT_INDEX", "2"))
 LINE_SPACING = 1.2
 STROKE_RATIO = 0.09
 MAX_WIDTH = 0.84
 FILL = (255, 255, 255, 255)
 STROKE = (0, 0, 0, 255)
+NOT_A_CHARACTER = "\U0010fffd"
 
 
 def wrapped(text: str, font: ImageFont.FreeTypeFont, limit: float) -> list[str]:
@@ -45,14 +46,37 @@ def tokens(paragraph: str) -> list[str]:
     return units
 
 
-def text_card(text: dict, width: int, height: int, short: bool, out: Path) -> None:
-    size = text_size(width, height, text.get("size"))
-    font = ImageFont.truetype(str(FONT), size, index=FONT_BOLD_INDEX)
+def text_font(width: int, height: int, scale: float | None) -> ImageFont.FreeTypeFont:
+    return ImageFont.truetype(str(FONT), text_size(width, height, scale), index=FONT_BOLD_INDEX)
+
+
+def drawn(char: str, font: ImageFont.FreeTypeFont) -> bytes:
+    image = Image.new("L", (font.size * 2, font.size * 2))
+    ImageDraw.Draw(image).text((0, 0), char, font=font, fill=255)
+    return image.tobytes()
+
+
+def missing_glyphs(text: str) -> list[str]:
+    font = ImageFont.truetype(str(FONT), 48, index=FONT_BOLD_INDEX)
+    unknown = drawn(NOT_A_CHARACTER, font)
+    return sorted({char for char in text if not char.isspace() and drawn(char, font) == unknown})
+
+
+def block_height(text: dict, width: int, height: int) -> int:
+    font = text_font(width, height, text.get("size"))
+    stroke = max(2, int(font.size * STROKE_RATIO))
+    lines = wrapped(text["text"], font, width * MAX_WIDTH)
+    return int(font.size * LINE_SPACING) * len(lines) + stroke * 2
+
+
+def text_card(text: dict, width: int, height: int, bottom_limit: float | None, out: Path) -> None:
+    font = text_font(width, height, text.get("size"))
+    size = font.size
     stroke = max(2, int(size * STROKE_RATIO))
     lines = wrapped(text["text"], font, width * MAX_WIDTH)
     line_height = int(size * LINE_SPACING)
     block = line_height * len(lines) + stroke * 2
-    top = text_top(text.get("anchor", "top"), block, height, short)
+    top = text_top(text.get("anchor", "top"), block, height, bottom_limit)
     card = Image.new("RGBA", (width, height), (0, 0, 0, 0))
     draw = ImageDraw.Draw(card)
     for row, line in enumerate(lines):

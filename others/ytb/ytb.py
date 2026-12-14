@@ -1,17 +1,18 @@
 import argparse
 import json
 import logging
-import os
 import sys
 from pathlib import Path
 
 from googleapiclient.errors import HttpError
 
 from listing import DEFAULT_PRIVACY, PRIVACY, InvalidListing, edited_tags, listing_changes, listing_row, parse_publish_at
-from gemini import ListenFailed
-from media import MediaFailed
-from pipeline import InvalidEdit, InvalidListening
-from studio import KINDS, NotPublishable, adopt, import_recordings, list_music, process, publish, queue, listen, render, send_to_phone, show_beats, sync_music
+from edit import WORK_DIR, add_beats, add_process, add_render
+from media.ffmpeg import MediaFailed
+from media.gemini import ListenFailed
+from media.pipeline import InvalidEdit, InvalidListening
+from media.stages import NotReady, import_recordings, list_music, listen
+from studio import NotPublishable, adopt, publish, queue, send_to_phone, sync_music
 from youtube import NotAuthorized, YouTube, authorize, stored_credentials
 
 logger = logging.getLogger("ytb")
@@ -21,7 +22,6 @@ DEFAULT_REGION = "CA"
 IMPORT_SOURCE = Path.home() / "Downloads"
 IMPORT_PATTERN = "Weixin*"
 IMPORT_PREFIX = "wechat"
-WORK_DIR = Path(os.environ.get("YTB_DIR", Path.home() / "Movies" / "Youtube"))
 
 
 def work_file(name: str) -> Path:
@@ -238,24 +238,12 @@ def run_categories(youtube: YouTube, args: argparse.Namespace) -> None:
         logger.info("%4s  %s", category["id"], category["snippet"]["title"])
 
 
-def run_process(args: argparse.Namespace) -> None:
-    process(WORK_DIR, args.names, args.kind)
-
-
 def run_publish(youtube: YouTube, args: argparse.Namespace) -> None:
     publish(youtube, WORK_DIR, args.target, args.yes)
 
 
 def run_import(args: argparse.Namespace) -> None:
     import_recordings(WORK_DIR, Path(args.source).expanduser(), args.pattern, args.prefix)
-
-
-def run_render(args: argparse.Namespace) -> None:
-    render(WORK_DIR, args.slug)
-
-
-def run_beats(args: argparse.Namespace) -> None:
-    show_beats(WORK_DIR, args.track)
 
 
 def run_listen(args: argparse.Namespace) -> None:
@@ -369,10 +357,7 @@ def parse_args() -> argparse.Namespace:
     importing.add_argument("--prefix", default=IMPORT_PREFIX, help="inbox name prefix, followed by the recording time")
     importing.set_defaults(handler=run_import, needs_api=False)
 
-    processing = commands.add_parser("process", help=f"turn recordings in {WORK_DIR}/inbox into upload-ready folders in ready/")
-    processing.add_argument("names", nargs="*", help="inbox item names (file stem or folder); all when omitted")
-    processing.add_argument("--kind", choices=KINDS, help="override the detected kind; talk also trims silences")
-    processing.set_defaults(handler=run_process, needs_api=False)
+    add_process(commands)
 
     publishing = commands.add_parser("publish", help="upload a ready/ folder with its meta.json; dry run unless --yes")
     publishing.add_argument("target", help="slug in ready/ or a folder path")
@@ -389,15 +374,11 @@ def parse_args() -> argparse.Namespace:
     phone.add_argument("slug")
     phone.set_defaults(handler=run_phone, needs_api=False)
 
-    rendering = commands.add_parser("render", help="re-render ready/<slug>/video.mp4 from its edit.json (texts, music)")
-    rendering.add_argument("slug")
-    rendering.set_defaults(handler=run_render, needs_api=False)
+    add_render(commands)
 
     commands.add_parser("music", help=f"tracks in {WORK_DIR}/music, by mood folder").set_defaults(handler=run_music, needs_api=False)
 
-    beats = commands.add_parser("beats", help="tempo, beats, quiet stretches and loudness of a track in the music folder, for timing cuts and texts")
-    beats.add_argument("track", help="path under the music folder, as ytb music lists it")
-    beats.set_defaults(handler=run_beats, needs_api=False)
+    add_beats(commands)
 
     hearing = commands.add_parser("listen", help="have Gemini listen to tracks in the music folder and describe them; cached beside each track")
     hearing.add_argument("tracks", nargs="*", help="paths under the music folder, as ytb music lists them")
@@ -424,7 +405,7 @@ def main() -> None:
             args.handler(args)
             return
         args.handler(YouTube(stored_credentials(args.profile)), args)
-    except (NotAuthorized, InvalidListing, LookupError, MediaFailed, NotPublishable, InvalidEdit, ListenFailed, InvalidListening) as error:
+    except (NotAuthorized, InvalidListing, LookupError, MediaFailed, NotPublishable, NotReady, InvalidEdit, ListenFailed, InvalidListening) as error:
         logger.error("%s", error)
         sys.exit(1)
     except HttpError as error:

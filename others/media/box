@@ -1,0 +1,43 @@
+#!/bin/sh
+set -eu
+engine="$(dirname "$(realpath "$0")")"
+outlet="${MEDIA_OUTLET:?set MEDIA_OUTLET to the outlet folder, as its launcher does}"
+variable="${MEDIA_ROOT_VARIABLE:?set MEDIA_ROOT_VARIABLE, as the outlet launcher does}"
+dir="${MEDIA_ROOT:?set MEDIA_ROOT, as the outlet launcher does}"
+models="${MEDIA_WHISPER_MODELS:-${YTB_WHISPER_MODELS:-$HOME/.cache/whisper}}"
+zone="${TZ:-$(readlink /etc/localtime | sed 's#.*/zoneinfo/##')}"
+recipe="$(cat "$engine/Dockerfile" "$engine/requirements.txt" "$engine/requirements-edit.txt" | shasum | cut -c1-12)"
+image="media-edit:$recipe"
+if ! docker image inspect "$image" >/dev/null 2>&1; then
+  docker build -t "$image" "$engine" >&2
+fi
+
+launch() {
+  terminal=""
+  [ -t 0 ] && [ -t 1 ] && terminal="-t"
+  cpus=""
+  limit="${MEDIA_BOX_CPUS:-${YTB_BOX_CPUS:-}}"
+  [ -n "$limit" ] && cpus="--cpus=$limit"
+  hidden=""
+  [ -d "$outlet/.secrets" ] && hidden="--mount type=tmpfs,destination=/app/.secrets"
+  exec docker run --rm -i $terminal $cpus $hidden \
+    --memory "${MEDIA_BOX_MEMORY:-${YTB_BOX_MEMORY:-4g}}" \
+    --user "$(id -u):$(id -g)" \
+    -e TZ="$zone" \
+    -v "$engine:/engine:ro" \
+    -v "$outlet:/app:ro" \
+    -v "$dir:$dir" -e "$variable=$dir" \
+    -v "$models:/models:ro" \
+    -w "$dir" \
+    "$@"
+}
+
+script="${1:?usage: box <script in the outlet folder> [arguments], or box <script> box [command]}"
+shift
+if [ "${1:-}" = box ]; then
+  shift
+  entry="${1:-sh}"
+  [ $# -gt 0 ] && shift
+  launch --entrypoint "$entry" "$image" "$@"
+fi
+launch "$image" "/app/$script" "$@"

@@ -1,21 +1,21 @@
 import hashlib
 import json
+import math
 import re
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from datetime import datetime
 
-from listing import DEFAULT_PRIVACY
+from media.profile import Profile
 
 VIDEO_SUFFIXES = (".mov", ".mp4", ".m4v")
 STANDARD_FPS = (24, 25, 30, 50, 60)
 LONG_SIDE_MAX = 3840
-SHORT_MAX_SECONDS = 180
 TALK_COVERAGE = 0.35
 TRIM_PAD = 0.25
 TRIM_MIN_KEEP = 0.3
 TRIM_MIN_RETAINED = 0.2
 THUMB_CANDIDATES = 6
-THUMB_SIZE = (1280, 720)
 STILL_MOTION = 4.5
 STILL_MIN_SECONDS = 3.0
 STILL_MERGE_GAP = 1.0
@@ -26,7 +26,8 @@ ATEMPO_MAX = 2.0
 TEXT_SIZE = 0.065
 TEXT_FADE = 0.2
 TEXT_ANCHORS = {"top": 0.12, "upper": 0.25, "center": 0.5, "lower": 0.68, "bottom": 0.85}
-SHORTS_BOTTOM_LIMIT = 0.72
+CAPTION_ANCHOR = 0.8
+CAPTION_SIZE = 0.05
 MUSIC_LOUDNESS = {True: -30, False: -20}
 MUSIC_FADE_IN = 0.5
 MUSIC_FADE_OUT = 2.0
@@ -34,7 +35,6 @@ ORIGINAL_VOLUME_BY_KIND = {"talk": 1.0, "nature": 0.6, "screen": 1.0}
 FINAL_LOUDNESS = "loudnorm=I=-14:TP=-1.5:LRA=11"
 CAMERA_ASPECTS = (16 / 9, 4 / 3, 1.0)
 ASPECT_TOLERANCE = 0.02
-CATEGORY_BY_KIND = {"talk": "22", "nature": "15", "screen": "28"}
 SHAKE_DETECT = "vidstabdetect=shakiness=8:accuracy=15"
 SHAKE_SMOOTHING = 20
 SHAKE_ZOOM_PERCENT = 8
@@ -44,6 +44,13 @@ HARDWARE_TONEMAP = "format=p010le,hwupload,scale_vt=color_matrix=bt709:color_pri
 QUIET_BELOW_PEAK_DB = -20.0
 QUIET_MIN_SECONDS = 1.0
 ENERGY_SECTION_SECONDS = 5.0
+BEAT_TEXT_SNAP = 0.3
+BEAT_SHRINK = {True: TRIM_PAD, False: 1.0}
+BEAT_MOVE_MAX = 1.0
+BEAT_LENGTH_TOLERANCE = 0.5
+TIME_ROUNDING = 0.001
+TEXT_READABLE = 1.0
+TEMPO_RANGE = (40, 240)
 BITRATE_BY_SHORT_SIDE = ((2160, "45M"), (1440, "24M"), (1080, "12M"), (720, "7500k"))
 LOWEST_BITRATE = "5M"
 
@@ -115,18 +122,18 @@ def canvas(clips: list[Clip]) -> tuple[int, int]:
     return even(width * scale), even(height * scale)
 
 
-def shaped_canvas(width: int, height: int, length: float, prefer_short: bool) -> tuple[int, int]:
-    if not prefer_short or height >= width or length > SHORT_MAX_SECONDS:
+def shaped_canvas(width: int, height: int, length: float, prefer_short: bool, profile: Profile) -> tuple[int, int]:
+    if not prefer_short or height >= width or length > profile.vertical_up_to:
         return width, height
-    return width_for_vertical(min(width, height))
+    return width_for_vertical(min(width, height), profile.vertical_aspect)
 
 
-def width_for_vertical(short_side: int) -> tuple[int, int]:
-    return even(short_side), even(short_side * 16 / 9)
+def width_for_vertical(short_side: int, aspect: float) -> tuple[int, int]:
+    return even(short_side), even(short_side * aspect)
 
 
-def reshaped(plan: "Plan", length: float) -> "Plan":
-    width, height = shaped_canvas(*canvas(plan.clips), length, plan.prefer_short)
+def reshaped(plan: "Plan", length: float, profile: Profile) -> "Plan":
+    width, height = shaped_canvas(*canvas(plan.clips), length, plan.prefer_short, profile)
     return Plan.from_json(plan.as_json() | {"width": width, "height": height, "bitrate": video_bitrate(width, height)})
 
 
@@ -250,6 +257,157 @@ def paced_segments(stills: list[tuple[float, float]], duration: float) -> list[t
 
 def output_length(segments: list[tuple[float, float, float]]) -> float:
     return sum((end - start) / speed for start, end, speed in segments)
+
+
+Segment = tuple[float, float, float]
+
+
+def nearest_frame(time: float, fps: int) -> int:
+    return math.floor(round(time * fps, 3) + 0.5)
+
+
+def rendered_length(segment: Segment, fps: int) -> float:
+    start, end, speed = segment
+    exact = (end - start) / speed
+    if speed != 1.0:
+        return exact
+    frames = nearest_frame(end, fps) - nearest_frame(start, fps)
+    return max(frames / fps, exact)
+
+
+def beat_grid(beats: list[float], tempo: float, offset: float, length: float, track_length: float | None = None) -> list[float]:
+    if tempo <= 0 or not beats:
+        return []
+    step = 60.0 / tempo
+    horizon = length + step
+    if track_length:
+        loops = range(int((offset + horizon) / track_length) + 1)
+        times = [beat + track_length * loop - offset for loop in loops for beat in beats if beat < track_length]
+    else:
+        times = [beat - offset for beat in beats]
+        while times[-1] + step <= horizon:
+            times.append(times[-1] + step)
+    return [round(time, 3) for time in times if 0 <= time <= horizon]
+
+
+def nearest_reachable(out_start: float, segment: Segment, low: float, high: float, beats: list[float]) -> float | None:
+    start, end, speed = segment
+    reachable = [source for source in (start + (beat - out_start) * speed for beat in beats) if low <= source <= high]
+    return min(reachable, key=lambda source: abs(source - end), default=None)
+
+
+def cut_range(segment: Segment, following: Segment | None, duration: float, talk: bool, keep_until: float) -> tuple[float, float]:
+    start, end, speed = segment
+    shortest = start + TRIM_MIN_KEEP * speed
+    if following and following[0] == end:
+        furthest = end + BEAT_MOVE_MAX * min(speed, following[2])
+        return max(shortest, end - BEAT_MOVE_MAX * speed), min(furthest, following[1] - TRIM_MIN_KEEP * following[2])
+    earliest = max(shortest, end - BEAT_SHRINK[talk] * speed)
+    if following:
+        return earliest, min(following[0], end + BEAT_MOVE_MAX * speed)
+    if talk and end >= duration - TIME_ROUNDING:
+        return end, end
+    return max(earliest, min(keep_until, end)), end
+
+
+def fit_to_beats(
+    clips: list[list[Segment]], durations: list[float], beats: list[float], talk: bool, fps: int, keep_until: list[float] | None = None,
+) -> list[list[Segment]]:
+    if not beats:
+        return clips
+    fitted = []
+    out = 0.0
+    for segments, duration, kept in zip(clips, durations, keep_until or [0.0] * len(clips)):
+        working = list(segments)
+        for index, segment in enumerate(working):
+            start, end, speed = segment
+            following = working[index + 1] if index + 1 < len(working) else None
+            low, high = cut_range(segment, following, duration, talk, kept)
+            moved = nearest_reachable(out, segment, low, high, beats)
+            if moved is not None:
+                working[index] = (start, round(moved, 3), speed)
+                if following and following[0] == end:
+                    working[index + 1] = (round(moved, 3), *following[1:])
+            out += rendered_length(working[index], fps)
+        fitted.append(working)
+    return fitted
+
+
+def timeline_length(segments: list[Segment], fps: int) -> float:
+    return sum(rendered_length(segment, fps) for segment in segments)
+
+
+def matches_timeline(clips: list[list[Segment]], length: float, fps: int) -> bool:
+    return abs(sum(timeline_length(segments, fps) for segments in clips) - length) <= BEAT_LENGTH_TOLERANCE
+
+
+def source_at(time: float, clips: list[list[Segment]], fps: int) -> tuple[int, float]:
+    out = 0.0
+    last = (0, 0.0)
+    for clip, segments in enumerate(clips):
+        for segment in segments:
+            start, end, speed = segment
+            length = rendered_length(segment, fps)
+            if time <= out + length:
+                return clip, min(end, start + (time - out) * speed)
+            out += length
+            last = (clip, end)
+    return last
+
+
+def output_at(clip: int, source: float, clips: list[list[Segment]], fps: int) -> float:
+    out = sum(timeline_length(segments, fps) for segments in clips[:clip])
+    for segment in clips[clip]:
+        start, end, speed = segment
+        if source <= start:
+            return out
+        if source <= end:
+            return out + (source - start) / speed
+        out += rendered_length(segment, fps)
+    return out
+
+
+def remap(time: float, before: list[list[Segment]], after: list[list[Segment]], fps: int) -> float:
+    if before == after:
+        return time
+    return round(output_at(*source_at(time, before, fps), after, fps), 3)
+
+
+def footage_to_keep(clips: list[list[Segment]], texts: list[dict], spoken: list[tuple[float, float, str]], fps: int) -> list[float]:
+    kept = [0.0] * len(clips)
+    moments = [text["start"] + min(TEXT_READABLE, text["end"] - text["start"]) for text in texts]
+    out = 0.0
+    for segments in clips:
+        clip_end = out + timeline_length(segments, fps)
+        moments += [min(end, clip_end - TIME_ROUNDING) for start, end, text in spoken if text.strip() and start < clip_end and end > out]
+        out = clip_end
+    for moment in moments:
+        clip, source = source_at(moment, clips, fps)
+        kept[clip] = max(kept[clip], source)
+    return kept
+
+
+def snap_to_beat(time: float, beats: list[float]) -> float:
+    near = [beat for beat in beats if abs(beat - time) <= BEAT_TEXT_SNAP]
+    return min(near, key=lambda beat: abs(beat - time)) if near else time
+
+
+def retimed_text(text: dict, move: Callable[[float], float], beats: list[float], length: float) -> dict | None:
+    start, end = move(text["start"]), min(move(text["end"]), length)
+    shown = end - start
+    if shown <= 0 or shown < min(TEXT_FADE * 2, text["end"] - text["start"]) - TIME_ROUNDING:
+        return None
+    readable = min(TEXT_READABLE, shown)
+    snapped_start = snap_to_beat(start, [beat for beat in beats if beat <= length - readable])
+    snapped_end = min(snap_to_beat(end, beats), length)
+    if snapped_end - snapped_start < readable:
+        snapped_end = min(round(snapped_start + shown, 3), length)
+    return {**text, "start": snapped_start, "end": snapped_end}
+
+
+def retimed_segments(segments: list[tuple[float, float, str]], move: Callable[[float], float], length: float) -> list[tuple[float, float, str]]:
+    moved = [(move(start), min(move(end), length), text) for start, end, text in segments]
+    return [(start, end, text) for start, end, text in moved if end > start]
 
 
 def atempo_chain(speed: float) -> list[str]:
@@ -423,10 +581,10 @@ def text_size(width: int, height: int, scale: float | None) -> int:
     return max(12, int(min(width, height) * (scale or TEXT_SIZE)))
 
 
-def text_top(anchor: str | float, block_height: int, height: int, short: bool) -> int:
+def text_top(anchor: str | float, block_height: int, height: int, bottom_limit: float | None) -> int:
     centre = anchor if isinstance(anchor, (int, float)) else TEXT_ANCHORS[anchor]
-    if short:
-        centre = min(centre, SHORTS_BOTTOM_LIMIT)
+    if bottom_limit is not None:
+        centre = min(centre, bottom_limit)
     top = int(centre * height - block_height / 2)
     return max(0, min(top, height - block_height))
 
@@ -459,6 +617,16 @@ def render_graph(texts: list[dict], music: dict | None, duration: float, speechy
         return ";".join(lines)
     lines.append(f"[orig][music]amix=inputs=2:normalize=0:duration=first,{FINAL_LOUDNESS}[a]")
     return ";".join(lines)
+
+
+def caption_texts(segments: list[tuple[float, float, str]], duration: float) -> list[dict]:
+    texts = []
+    for start, end, text in segments:
+        words = "".join(char for char in text if not has_emoji(char)).strip()
+        start, end = round(max(0.0, start), 2), round(min(end, duration), 2)
+        if words and end > start:
+            texts.append({"text": words, "start": start, "end": end, "anchor": CAPTION_ANCHOR, "size": CAPTION_SIZE})
+    return texts
 
 
 def draft_edit(plan: Plan) -> dict:
@@ -495,6 +663,11 @@ def validate_edit(edit: dict, duration: float, music_exists: bool) -> None:
         raise InvalidEdit(f"originalVolume must be a number of 0 or more, not {volume!r}")
     if not edit.get("music") and volume > 1:
         raise InvalidEdit(f"originalVolume {volume:g} would clip without music; without music it can only lower the recording (0-1)")
+    tempo = edit.get("tempo")
+    if tempo is not None and not (isinstance(tempo, dict) and isinstance(tempo.get("bpm"), (int, float)) and TEMPO_RANGE[0] <= tempo["bpm"] <= TEMPO_RANGE[1]):
+        raise InvalidEdit(f"tempo must be {{\"bpm\": {TEMPO_RANGE[0]}-{TEMPO_RANGE[1]}, \"first\": seconds}}, not {tempo!r}")
+    if tempo is not None and (not isinstance(tempo.get("first", 0.0), (int, float)) or tempo.get("first", 0.0) < 0):
+        raise InvalidEdit(f"tempo first must be a number of 0 or more, not {tempo['first']!r}")
     if edit.get("music") and not music_exists:
         raise InvalidEdit(f"music track {edit['music'].get('track')} not found in the music folder")
 
@@ -506,17 +679,13 @@ def with_attribution(description: str, attribution: str) -> str:
     return f"{description.rstrip()}\n\n{attribution}" if description.strip() else attribution
 
 
-def is_short(width: int, height: int, duration: float) -> bool:
-    return height >= width and duration <= SHORT_MAX_SECONDS
-
-
 def thumbnail_times(duration: float) -> list[float]:
     step = duration / (THUMB_CANDIDATES + 1)
     return [round(step * index, 3) for index in range(1, THUMB_CANDIDATES + 1)]
 
 
-def thumbnail_filter(width: int, height: int) -> str:
-    target_width, target_height = THUMB_SIZE
+def thumbnail_filter(width: int, height: int, size: tuple[int, int]) -> str:
+    target_width, target_height = size
     if width * target_height == height * target_width:
         return f"scale={target_width}:{target_height}"
     return (
@@ -537,23 +706,13 @@ def transcript_lines(segments: list[tuple[float, float, str]]) -> list[str]:
     return [f"[{timestamp(start)}] {text.strip()}" for start, _, text in segments if text.strip()]
 
 
-def draft_meta(plan: Plan, duration: float, language: str | None, sources: list[str]) -> dict:
-    short = is_short(plan.width, plan.height, duration)
-    title = plan.name if not short else f"{plan.name} #Shorts"
-    return {
-        "title": title[:100],
-        "description": "",
-        "tags": [],
-        "categoryId": CATEGORY_BY_KIND[plan.kind],
-        "privacyStatus": DEFAULT_PRIVACY,
-        "publishAt": None,
-        "selfDeclaredMadeForKids": False,
-        "playlists": [],
-        "notifySubscribers": False,
-        "captionLanguage": language,
-        "kind": plan.kind,
-        "short": short,
-        "duration": round(duration, 1),
-        "sources": sources,
-        "videoId": None,
-    }
+def srt_time(seconds: float) -> str:
+    whole, millis = divmod(round(seconds * 1000), 1000)
+    minutes, secs = divmod(whole, 60)
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours:02d}:{minutes:02d}:{secs:02d},{millis:03d}"
+
+
+def srt_text(segments: list[tuple[float, float, str]]) -> str:
+    spoken = [(start, end, text.strip()) for start, end, text in segments if text.strip()]
+    return "\n".join(f"{index}\n{srt_time(start)} --> {srt_time(end)}\n{text}\n" for index, (start, end, text) in enumerate(spoken, start=1))
