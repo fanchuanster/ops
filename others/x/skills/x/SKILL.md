@@ -25,6 +25,14 @@ newlines or quotes. `P` is a local path or an `http(s)` URL; at most 4.
 - **Show the exact text and photos and get a yes before `post`, `replace` or
   `delete`.** Each one is public at once, and X charges for every post.
   Run `x check` first and fix any problem it names.
+- **Include a photo whenever possible.** If the request comes without one,
+  look for a fitting image the owner already has (one named in the request,
+  or from the project or page the post is about) and offer it with the draft.
+  If none fits, say the post will go out as text only. A photo costs no
+  characters.
+- Stay within the free tier's 280: Premium long posts are not used. Write
+  `x check`'s count, not a hand count, into the draft: CJK and emoji count 2,
+  every link 23.
 - Never like, follow, reply, repost or message: this tool only publishes and
   deletes the owner's own posts.
 - Relay the `url` from the output. A `warning` on `replace` means the new post
