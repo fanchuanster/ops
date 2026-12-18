@@ -97,6 +97,12 @@ describe("api", () => {
     assert.deepEqual(JSON.parse(calls[0].body), { text: "hi" })
   })
 
+  it("threads a post under the one it replies to", async () => {
+    const { calls, fetchFn } = recorder(() => json(201, { data: { id: "2" } }))
+    await client(CREDS, fetchFn).publish("more", [], "1")
+    assert.deepEqual(JSON.parse(calls[0].body), { text: "more", reply: { in_reply_to_tweet_id: "1" } })
+  })
+
   it("uploads a photo read from its URL", async () => {
     const { calls, fetchFn } = recorder((url) => (url.startsWith("https://img") ? new Response("jpg") : json(200, { data: { id: "m9" } })))
     assert.equal(await client(CREDS, fetchFn).uploadPhoto("https://img.example/a.jpg"), "m9")

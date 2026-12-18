@@ -12,7 +12,7 @@ Posts to X with the owner's own API keys. Request: $ARGUMENTS
 
 ```bash
 x check   "<text>" [--photo P]...        # length as X counts it, no network
-x post    "<text>" [--photo P]...        # → {"id", "url"}
+x post    "<text>" [--photo P]... [--reply-to ID]  # → {"id", "url"}
 x replace <id> "<text>" [--photo P]...   # → {"id", "url", "replaced", "warning"?}
 x delete  <id>                           # a post already gone counts as deleted
 ```
@@ -34,7 +34,8 @@ newlines or quotes. `P` is a local path or an `http(s)` URL; at most 4.
   `x check`'s count, not a hand count, into the draft: CJK and emoji count 2,
   every link 23.
 - Never like, follow, reply, repost or message: this tool only publishes and
-  deletes the owner's own posts.
+  deletes the owner's own posts. `--reply-to` is only for threading a post
+  under one of the owner's own posts, never under someone else's.
 - Relay the `url` from the output. A `warning` on `replace` means the new post
   is up but the old one is still there: say so, with the old id, so it can be
   deleted with `x delete <id>`.

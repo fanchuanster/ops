@@ -9,10 +9,11 @@ const HERE = dirname(fileURLToPath(import.meta.url))
 const KEYS_FILE = join(HERE, ".secrets", "x.env")
 const USAGE = `usage:
   x check   (<text> | --text-file F) [--photo P]...
-  x post    (<text> | --text-file F) [--photo P]...
+  x post    (<text> | --text-file F) [--photo P]... [--reply-to ID]
   x replace <id> (<text> | --text-file F) [--photo P]...
   x delete  <id>
-P is a local path or an http(s) URL; up to 4.`
+P is a local path or an http(s) URL; up to 4.
+--reply-to threads the post under the owner's own post ID.`
 
 const fail = (code, message) => {
   console.error(message)
@@ -39,7 +40,7 @@ const report = (id, extra = {}) => console.log(JSON.stringify({ id, url: postUrl
 async function main() {
   const { positionals, values } = parseArgs({
     allowPositionals: true,
-    options: { photo: { type: "string", multiple: true }, "text-file": { type: "string" }, help: { type: "boolean", short: "h" } },
+    options: { photo: { type: "string", multiple: true }, "text-file": { type: "string" }, "reply-to": { type: "string" }, help: { type: "boolean", short: "h" } },
   })
   const [command, ...rest] = positionals
   if (values.help || !command) fail(command ? 0 : 1, USAGE)
@@ -65,7 +66,7 @@ async function main() {
   if (problems.length) fail(2, `INVALID: ${problems.join("; ")}`)
 
   const x = client(credentials(environment()))
-  if (!replacing) return report(await x.publish(text, photos))
+  if (!replacing) return report(await x.publish(text, photos, values["reply-to"] ?? null))
   const { id, warning } = await x.replace(oldId, text, photos)
   report(id, { replaced: oldId, ...(warning ? { warning } : {}) })
 }

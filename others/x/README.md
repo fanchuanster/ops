@@ -7,7 +7,9 @@ its rules don't apply here.
 - `post.mjs`: pure rules. The OAuth 1.0a signature, the length X counts, and
   the limits (280 weighted characters, 4 photos). Tested in `x.test.mjs`.
 - `api.mjs`: the X calls (`POST /2/media/upload`, `POST /2/tweets`,
-  `DELETE /2/tweets/:id`) and the replace sequence.
+  `DELETE /2/tweets/:id`) and the replace sequence. `post --reply-to ID`
+  threads a post under the owner's own post, for content longer than 280
+  (market-digest uses it).
 - `x.mjs`: the command line, run through the `x` launcher.
 - `skills/x/`: the Claude skill.
 

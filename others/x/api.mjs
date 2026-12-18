@@ -39,8 +39,12 @@ export function client(creds, fetchFn = fetch) {
     return data.id
   }
 
-  async function createPost(text, mediaIds) {
-    const body = { text, ...(mediaIds.length ? { media: { media_ids: mediaIds } } : {}) }
+  async function createPost(text, mediaIds, replyTo = null) {
+    const body = {
+      text,
+      ...(mediaIds.length ? { media: { media_ids: mediaIds } } : {}),
+      ...(replyTo ? { reply: { in_reply_to_tweet_id: replyTo } } : {}),
+    }
     const res = await call("POST", `${API}/tweets`, { body: JSON.stringify(body), headers: { "Content-Type": "application/json" } })
     if (!res.ok) throw new Error(`X: ${await errorText(res)}`)
     const { data } = await res.json()
@@ -53,9 +57,9 @@ export function client(creds, fetchFn = fetch) {
     throw new Error(`X: ${await errorText(res)}`)
   }
 
-  async function publish(text, photos) {
+  async function publish(text, photos, replyTo = null) {
     const media = await Promise.all(photos.map(uploadPhoto))
-    return createPost(text, media)
+    return createPost(text, media, replyTo)
   }
 
   async function replace(oldId, text, photos) {
