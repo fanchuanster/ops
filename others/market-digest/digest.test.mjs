@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { describe, it } from "node:test"
 import { xLength } from "../x/post.mjs"
-import { composePost, headers, parseBullets, parseFeed, parseListing, pickVideo, vttText } from "./digest.mjs"
+import { composeThread, headers, offLimits, parseBullets, parseFeed, parseListing, pickVideo, threadDone, vttText } from "./digest.mjs"
 
 const FEED = `<feed><entry>
   <yt:videoId>new1</yt:videoId><title>今日 &amp; 美股</title><published>2026-12-14T14:31:20+00:00</published>
@@ -41,6 +41,16 @@ describe("picking the video", () => {
     assert.equal(pickVideo(entries, { new1: { en: "1" } }, at("2026-12-14T16:00:00Z")).video.id, "new1")
   })
 
+  it("finishes a thread cut short by a failure", () => {
+    const posted = { new1: { en: { posts: ["a", "b"], ids: ["1", "2"] }, zh: { posts: ["甲", "乙"], ids: ["3"] } } }
+    assert.equal(pickVideo(entries, posted, at("2026-12-14T16:00:00Z")).video.id, "new1")
+  })
+
+  it("counts an old single post id as a finished thread", () => {
+    assert.equal(threadDone({ en: "1" }, "en"), true)
+    assert.equal(threadDone({ en: { posts: ["a"], ids: [] } }, "en"), false)
+  })
+
   it("posts nothing on a day without a new video", () => {
     assert.match(pickVideo(entries, {}, at("2026-12-16T16:00:00Z")).skip, /no new video yet/)
   })
@@ -56,8 +66,8 @@ describe("subtitles", () => {
 describe("posts", () => {
   it("dates the headers in Toronto time", () => {
     assert.deepEqual(headers("2026-12-15T03:00:00Z"), {
-      en: "📈 Markets, Dec 14 (via 小翠時政財經):",
-      zh: "📈 12月14日财经要点",
+      en: "📺 Dec 14 rundown:",
+      zh: "📺 12月14日节目要点",
     })
   })
 
@@ -71,18 +81,38 @@ describe("posts", () => {
     assert.deepEqual(parseBullets(out), { en: ["Wall St squeezes Nvidia", "Rates stay high"], zh: ["华尔街想压制英伟达", "利率维持高位"] })
   })
 
+  it("drops any bullet that touches Chinese leaders or the Party", () => {
+    const out = '{"en": ["Xi Jinping meets bankers", "Fed hikes", "Oil slips", "CCP sets targets"], "zh": ["习近平讲话", "美联储加息", "油价下跌"]}'
+    assert.deepEqual(parseBullets(out), { en: ["Fed hikes", "Oil slips"], zh: ["美联储加息", "油价下跌"] })
+  })
+
+  it("drops any bullet that names the source show", () => {
+    const out = '{"en": ["小翠時政財經 says buy", "Fed hikes", "Oil slips"], "zh": ["据小翠時政財經报道金价新高", "美联储加息", "油价下跌"]}'
+    assert.deepEqual(parseBullets(out), { en: ["Fed hikes", "Oil slips"], zh: ["美联储加息", "油价下跌"] })
+  })
+
+  it("keeps a bullet about the city of Xi'an", () => {
+    assert.equal(offLimits("Xi'an factory output rises"), false)
+  })
+
   it("refuses a summary with too few bullets", () => {
     assert.throws(() => parseBullets('{"en": ["one"], "zh": ["一", "二"]}'), /fewer than 2 en bullets/)
   })
 
-  it("drops the last bullets until the post fits", () => {
-    const bullets = Array.from({ length: 5 }, (_, i) => `${i} ${"好".repeat(30)}`)
-    const text = composePost("📈 头", bullets)
-    assert.ok(xLength(text) <= 280)
-    assert.equal(text.split("\n").length, 1 + 4)
+  it("keeps every bullet, spilling into replies, each post within 280", () => {
+    const bullets = Array.from({ length: 9 }, (_, i) => `${i} ${"好".repeat(40)}`)
+    const posts = composeThread("📺 头", bullets)
+    assert.ok(posts.length > 1)
+    assert.ok(posts.every((p) => xLength(p) <= 280))
+    assert.ok(posts[0].startsWith("📺 头\n• 0 "))
+    assert.equal(posts.join("\n").split("• ").length - 1, 9)
   })
 
-  it("fails rather than post a single bullet", () => {
-    assert.throws(() => composePost("头", ["好".repeat(100), "好".repeat(100)]), /don't fit/)
+  it("puts everything in one post when it fits", () => {
+    assert.deepEqual(composeThread("Head", ["a", "b"]), ["Head\n• a\n• b"])
+  })
+
+  it("fails rather than cut a bullet that can't fit in a post", () => {
+    assert.throws(() => composeThread("头", ["好".repeat(150)]), /doesn't fit/)
   })
 })

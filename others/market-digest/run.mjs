@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { parseArgs, promisify } from "node:util"
-import { CHANNEL_ID, composePost, headers, parseBullets, parseFeed, parseListing, pickVideo, summaryPrompt, vttText } from "./digest.mjs"
+import { CHANNEL_ID, composeThread, headers, parseBullets, parseFeed, parseListing, pickVideo, summaryPrompt, threadDone, vttText } from "./digest.mjs"
 
 const run = promisify(execFile)
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -24,6 +24,7 @@ function saveState(state) {
 }
 
 const FEED_ATTEMPTS = 3
+const STILL_LIVE = /is live|live event|premiere|upcoming|not yet available|will begin/i
 
 async function fromLiveTab() {
   const args = ["--playlist-end", "3", "--ignore-errors", "--skip-download", "--print", "%(id)s\t%(timestamp)s\t%(title)s", LIVE_TAB]
@@ -48,11 +49,14 @@ async function latestVideos() {
 async function transcript(videoId) {
   const dir = mkdtempSync(join(tmpdir(), "market-digest-"))
   try {
-    await run("yt-dlp", ["--skip-download", "--write-subs", "--write-auto-subs", "--sub-langs", "zh", "--sub-format", "vtt",
+    const fetched = await run("yt-dlp", ["--skip-download", "--write-subs", "--write-auto-subs", "--sub-langs", "zh", "--sub-format", "vtt",
       "-o", join(dir, "%(id)s.%(ext)s"), `https://www.youtube.com/watch?v=${videoId}`], { timeout: 180000 })
-    const file = readdirSync(dir).find((f) => f.endsWith(".vtt"))
-    if (!file) throw new Error(`video ${videoId} has no Chinese subtitles yet`)
-    return vttText(readFileSync(join(dir, file), "utf8"))
+      .then(() => true, (error) => {
+        if (STILL_LIVE.test(`${error.stderr ?? ""} ${error.message}`)) return false
+        throw error
+      })
+    const file = fetched && readdirSync(dir).find((f) => f.endsWith(".vtt"))
+    return file ? vttText(readFileSync(join(dir, file), "utf8")) : null
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -66,12 +70,13 @@ function summarize(video, text) {
   })
 }
 
-async function post(text) {
+async function post(text, replyTo) {
   const dir = mkdtempSync(join(tmpdir(), "market-digest-post-"))
   try {
     const file = join(dir, "post.txt")
     writeFileSync(file, text)
-    const { stdout } = await run("node", [X_CLI, "post", "--text-file", file], { timeout: 120000 })
+    const args = [X_CLI, "post", "--text-file", file, ...(replyTo ? ["--reply-to", replyTo] : [])]
+    const { stdout } = await run("node", args, { timeout: 120000 })
     return JSON.parse(stdout)
   } finally {
     rmSync(dir, { recursive: true, force: true })
@@ -85,18 +90,26 @@ async function main() {
   if (skip) return log(`nothing to do: ${skip}`)
   log(`video ${video.id}: ${video.title}`)
 
-  const bullets = parseBullets(await summarize(video, await transcript(video.id)))
-  const head = headers(video.published)
-  const posts = { en: composePost(head.en, bullets.en), zh: composePost(head.zh, bullets.zh) }
-  if (values["dry-run"]) return console.log(`${posts.en}\n\n---\n\n${posts.zh}`)
+  const done = values["dry-run"] ? {} : (state[video.id] ??= {})
+  const langs = ["en", "zh"].filter((lang) => !threadDone(done, lang))
+  if (langs.some((lang) => !done[lang]?.posts)) {
+    const text = await transcript(video.id)
+    if (!text) return log(`not ready: video ${video.id} has no Chinese subtitles yet; the next check is in 10 minutes`)
+    const bullets = parseBullets(await summarize(video, text))
+    const head = headers(video.published)
+    for (const lang of langs) done[lang] ??= { posts: composeThread(head[lang], bullets[lang]), ids: [] }
+  }
+  if (values["dry-run"]) return console.log(langs.map((lang) => done[lang].posts.join("\n\n— reply —\n\n")).join("\n\n=====\n\n"))
+  saveState(state)
 
-  const done = (state[video.id] ??= {})
-  for (const lang of ["en", "zh"]) {
-    if (done[lang]) continue
-    const { id, url } = await post(posts[lang])
-    done[lang] = id
-    saveState(state)
-    log(`posted ${lang}: ${url}`)
+  for (const lang of langs) {
+    const thread = done[lang]
+    while (thread.ids.length < thread.posts.length) {
+      const { id, url } = await post(thread.posts[thread.ids.length], thread.ids.at(-1))
+      thread.ids.push(id)
+      saveState(state)
+      log(`posted ${lang} ${thread.ids.length}/${thread.posts.length}: ${url}`)
+    }
   }
 }
 

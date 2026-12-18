@@ -27,11 +27,16 @@ export function parseListing(stdout) {
     .map(([id, ts, ...title]) => ({ id, title: title.join("\t"), published: new Date(Number(ts) * 1000).toISOString(), description: "" }))
 }
 
+export function threadDone(entry, lang) {
+  const thread = entry?.[lang]
+  if (typeof thread === "string") return true
+  return Boolean(thread?.posts?.length) && thread.ids.length === thread.posts.length
+}
+
 export function pickVideo(entries, posted, now = new Date()) {
   const [latest] = [...entries].sort((a, b) => b.published.localeCompare(a.published))
   if (!latest) return { skip: "the feed has no videos" }
-  const done = posted[latest.id]
-  if (done?.en && done?.zh) return { skip: `latest video ${latest.id} is already posted` }
+  if (threadDone(posted[latest.id], "en") && threadDone(posted[latest.id], "zh")) return { skip: `latest video ${latest.id} is already posted` }
   const ageHours = (now - new Date(latest.published)) / 3_600_000
   if (ageHours > FRESH_HOURS) return { skip: `latest video ${latest.id} is ${Math.round(ageHours)}h old; no new video yet` }
   return { video: latest }
@@ -57,24 +62,28 @@ const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "
 export function headers(iso) {
   const { month, day } = torontoDate(iso)
   return {
-    en: `📈 Markets, ${MONTHS[month - 1]} ${day} (via ${CHANNEL_NAME}):`,
-    zh: `📈 ${month}月${day}日财经要点`,
+    en: `📺 ${MONTHS[month - 1]} ${day} rundown:`,
+    zh: `📺 ${month}月${day}日节目要点`,
   }
 }
 
 export function summaryPrompt(video, transcript) {
   return `Below is the Chinese transcript of today's episode of the YouTube show ${CHANNEL_NAME}, titled "${video.title}".
 
-Pick the most important topics about the economy, central banks, interest rates, companies or stock markets, ranked by importance. Leave out politics, social news, jokes, ads and channel promotion. State each point directly, never attributed to the host, the show or a speaker (no "主持人", "the host says"); never give investment advice.
+Turn every distinct point the episode makes into a bullet: the economy and markets, companies and technology, politics and society, whatever the show covers. Typically 5 to 12 bullets; merge repeats, but don't drop a point because it is small. Leave out only ads and channel promotion. State each point directly, never attributed to the host, the show or a speaker (no "主持人", "the host says"), and never name the show, its channel or its host; never give investment advice.
 
 Each bullet must be clear to a reader who has not watched the show: say what happened and why it matters, in plain words. No unexplained jargon or abbreviations, no bare numbers without saying what they measure. Fewer clear bullets beat many cryptic ones.
+
+Make the bullets fun to read: witty, playful, with a vivid metaphor where one fits (a central bank pumping the brakes and the gas at once, a stock taking the elevator down). The joke rides on the facts, never replaces them, and the reader still learns what happened. Never joke about a death, a crime or anyone's suffering: report those plainly.
+
+Stay clear of Chinese politics entirely: never mention Xi Jinping or any other Chinese leader, the Communist Party, Taiwan, Hong Kong, Tibet or Xinjiang, and never joke about China or Chinese people. If a market topic is tied up with Chinese politics, report only its market side, plainly, or skip it.
 
 Reply with JSON only, no code fence, in this shape:
 {"en": ["bullet", ...], "zh": ["要点", ...]}
 
-- "en": English, 2 to 4 bullets, each at most 110 characters.
-- "zh": the same topics in Simplified Chinese, each at most 45 characters.
-- Most important first. No bullet symbols, no numbering, no hashtags.
+- "en": English, one bullet per point, each at most 110 characters.
+- "zh": the same points in Simplified Chinese, each at most 45 characters.
+- In the order the show covers them. No bullet symbols, no numbering, no hashtags.
 
 Transcript:
 ${transcript}`
@@ -82,6 +91,14 @@ ${transcript}`
 
 const MARKER = /^[\s•\-*\d.、]+/
 const ATTRIBUTION = /^(?:主持人|节目|小翠)(?:认为|称|表示|指出|说)?[，,:：\s]*|^(?:the )?host(?: says| thinks| argues| believes| notes)?(?: that)?[:,\s]*/i
+
+const OFF_LIMITS = /习近平|習近平|习主席|習主席|总书记|總書記|中共|共产党|共產黨|包子|小熊维尼|小熊維尼|\bXi\b(?!['’]an)|Jinping|\bCCP\b|Communist Party|Winnie/i
+
+export const offLimits = (bullet) => OFF_LIMITS.test(bullet)
+
+const SOURCE = /小翠|時政財經|时政财经/
+
+export const namesSource = (bullet) => SOURCE.test(bullet)
 
 export const withoutAttribution = (bullet) => {
   const text = String(bullet).replace(MARKER, "").replace(ATTRIBUTION, "").trim()
@@ -93,7 +110,7 @@ export function parseBullets(output) {
   const end = output.lastIndexOf("}")
   if (start < 0 || end < start) throw new Error(`summary is not JSON: ${output.slice(0, 200)}`)
   const parsed = JSON.parse(output.slice(start, end + 1))
-  const clean = (list) => (Array.isArray(list) ? list : []).map(withoutAttribution).filter(Boolean)
+  const clean = (list) => (Array.isArray(list) ? list : []).map(withoutAttribution).filter((b) => b && !offLimits(b) && !namesSource(b))
   const bullets = { en: clean(parsed.en), zh: clean(parsed.zh) }
   for (const lang of ["en", "zh"]) {
     if (bullets[lang].length < MIN_BULLETS) throw new Error(`summary has fewer than ${MIN_BULLETS} ${lang} bullets`)
@@ -101,10 +118,16 @@ export function parseBullets(output) {
   return bullets
 }
 
-export function composePost(header, bullets, limit = TEXT_LIMIT) {
-  for (let n = bullets.length; n >= MIN_BULLETS; n--) {
-    const text = [header, ...bullets.slice(0, n).map((b) => `• ${b}`)].join("\n")
-    if (xLength(text) <= limit) return text
+export function composeThread(header, bullets, limit = TEXT_LIMIT) {
+  const posts = [[header]]
+  for (const line of bullets.map((b) => `• ${b}`)) {
+    const current = posts.at(-1)
+    if (xLength([...current, line].join("\n")) <= limit) {
+      current.push(line)
+      continue
+    }
+    if (xLength(line) > limit || posts.length === 1 && current.length === 1) throw new Error(`a bullet doesn't fit in one post of ${limit}: ${line}`)
+    posts.push([line])
   }
-  throw new Error(`even ${MIN_BULLETS} bullets don't fit in ${limit}: ${bullets.slice(0, MIN_BULLETS).join(" / ")}`)
+  return posts.map((lines) => lines.join("\n"))
 }
