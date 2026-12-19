@@ -16,17 +16,32 @@ in Simplified Chinese. This project is separate from NobleSee: its rules don't a
 
 ## Setup (once)
 
+It runs on mini2, the home server, so it does not depend on the MacBook being
+on. mini2 has no Homebrew: Node, `yt-dlp`, Deno (yt-dlp's YouTube runtime) and
+Claude Code live in `~/.local/bin` there.
+
+1. Copy the job, the X keys and the state across:
+   `rsync -a --exclude logs others/x others/market-digest mini2:ws/ops/others/`
+2. On the MacBook, run `claude setup-token`. Put the token on mini2 in
+   `others/market-digest/.secrets/claude.env` (gitignored, mode 600) as
+   `CLAUDE_CODE_OAUTH_TOKEN=...`. The job loads that file when it exists.
+3. On mini2, load the job:
+
 ```bash
-brew install yt-dlp
 cp ~/ws/ops/others/market-digest/market-digest.plist ~/Library/LaunchAgents/com.ops.market-digest.plist
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.ops.market-digest.plist
 ```
 
 The X keys come from `others/x` (see its README). To stop the job, run
-`launchctl bootout gui/$(id -u)/com.ops.market-digest`.
+`launchctl bootout gui/$(id -u)/com.ops.market-digest`. Load it on one machine
+only, or both will post the same show.
 
 ## Why it is built this way
 
+- **A token, not the MacBook's login.** On macOS Claude Code keeps its login in
+  the Keychain, and its refresh token rotates, so a copied session would log
+  one machine out. `claude setup-token` makes a year-long token for the same
+  plan. Renew it before it lapses, or the summaries fail.
 - **Subtitles plus Claude, not Gemini watching the video.** Downloading the
   subtitles is free, and a summary of about 20k tokens runs on the existing
   Claude plan. Having a model watch a 50-minute video would cost roughly 10 to
@@ -55,4 +70,5 @@ The X keys come from `others/x` (see its README). To stop the job, run
   the first goes out, and each id as it is posted. The next run finishes the
   same thread instead of summarizing again and starting a second one.
 - **The RSS feed is flaky.** It answers 503 now and then, so it is retried 5
-  times with backoff. A failure shows a macOS notification and goes to the log.
+  times with backoff. A failure goes to the log, and to a macOS notification that on mini2 nobody
+  sees, so check `logs/run.log` there.

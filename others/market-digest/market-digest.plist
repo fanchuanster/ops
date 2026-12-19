@@ -6,8 +6,9 @@
   <string>com.ops.market-digest</string>
   <key>ProgramArguments</key>
   <array>
-    <string>/opt/homebrew/bin/node</string>
-    <string>/Users/wen/ws/ops/others/market-digest/run.mjs</string>
+    <string>/bin/sh</string>
+    <string>-c</string>
+    <string>cd /Users/wen/ws/ops/others/market-digest &amp;&amp; { [ ! -f .secrets/claude.env ] || { set -a; . .secrets/claude.env; set +a; }; } &amp;&amp; exec node run.mjs</string>
   </array>
   <key>EnvironmentVariables</key>
   <dict>
