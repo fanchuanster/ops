@@ -106,17 +106,36 @@ def download(item: dict, dest: pathlib.Path) -> None:
             fh.writelines(r.iter_content(1 << 20))
 
 
+def is_processing(item: dict) -> bool:
+    video = item["mediaFile"].get("mediaFileMetadata", {}).get("videoMetadata", {})
+    return video.get("processingStatus") == "PROCESSING"
+
+
+def ready_items(sid: str) -> list[dict]:
+    deadline = time.monotonic() + DEFAULT_PICK_SECONDS
+    items = picked_items(sid)
+    while any(is_processing(item) for item in items):
+        if time.monotonic() > deadline:
+            raise PickerError("picked videos are still processing in Google Photos; run `fetch` again later")
+        logger.info("waiting for %d video(s) to finish processing", sum(map(is_processing, items)))
+        time.sleep(30)
+        items = picked_items(sid)
+    return items
+
+
 def fetch(out: pathlib.Path) -> None:
     if not STATE.exists():
         raise PickerError("no picker session; start one with `session`")
     sid = json.loads(STATE.read_text())["id"]
     out.mkdir(parents=True, exist_ok=True)
     wait_for_pick(sid)
-    items = picked_items(sid)
+    items = ready_items(sid)
     taken: set[str] = set()
     for item in items:
         name = unique_name(item["mediaFile"]["filename"], item["id"], taken)
         taken.add(name)
+        if (out / name).exists():
+            continue
         download(item, out / name)
         logger.info("%s %s %s", out / name, item["type"], item.get("createTime"))
     r = requests.delete(f"{API}/sessions/{sid}", headers=hdr(), timeout=TIMEOUT)
