@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from functools import cache
 from pathlib import Path
 
-from media.pipeline import SHAKE_DETECT, Clip, filter_path, parse_motion, parse_silences, thumbnail_filter, video_codec
+from media.pipeline import SHAKE_DETECT, Clip, filter_path, join_graph, parse_motion, parse_silences, thumbnail_filter, video_codec
 from media.profile import setting
 
 logger = logging.getLogger("media.ffmpeg")
@@ -163,13 +163,30 @@ def encode_clip(clip: Clip, graph: str, bitrate: str, out: Path, seek: Sequence[
     ])
 
 
-def join(parts: list[Path], out: Path) -> None:
-    listing = out.with_suffix(".txt")
+def join(parts: list[Path], out: Path, overlaps: list[float], bitrate: str) -> None:
     partial = out.with_name(f"{out.stem}.partial{out.suffix}")
-    listing.write_text("".join(f"file '{part}'\n" for part in parts), encoding="utf-8")
-    run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(listing), "-c", "copy", str(partial)])
-    listing.unlink()
+    if any(overlaps):
+        crossfade(parts, partial, overlaps, bitrate)
+    else:
+        concatenate(parts, partial)
     partial.rename(out)
+
+
+def concatenate(parts: list[Path], out: Path) -> None:
+    listing = out.with_suffix(".txt")
+    listing.write_text("".join(f"file '{part}'\n" for part in parts), encoding="utf-8")
+    run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(listing), "-c", "copy", str(out)])
+    listing.unlink()
+
+
+def crossfade(parts: list[Path], out: Path, overlaps: list[float], bitrate: str) -> None:
+    graph = join_graph([duration(part) for part in parts], overlaps)
+    inputs = [argument for part in parts for argument in ("-i", str(part))]
+    run([
+        "ffmpeg", "-y", "-v", "error", *inputs, "-filter_complex", graph, "-map", "[v]", "-map", "[a]",
+        *video_codec(hardware_encoder(), bitrate), "-bsf:v", BT709, "-video_track_timescale", str(CLIP_TIMESCALE),
+        "-c:a", "pcm_s16le", str(out),
+    ])
 
 
 def render(base: Path, pictures: list[list[str]], music: Path | None, graph: str, bitrate: str, out: Path) -> None:

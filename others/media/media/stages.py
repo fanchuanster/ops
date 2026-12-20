@@ -55,6 +55,8 @@ from media.pipeline import (
     retimed_segments,
     retimed_text,
     srt_text,
+    timeline_length,
+    transitions,
 )
 
 logger = logging.getLogger("media.stages")
@@ -205,6 +207,27 @@ def encode_parts(plan: Plan, work: Path, joined: Path, fitted: list[list[tuple[f
             recipe.write_text(wanted)
         parts.append(part)
     return parts
+
+
+def clip_overlaps(plan: Plan, clips: list[list[tuple[float, float, float]]]) -> list[float]:
+    return transitions([timeline_length(segments, plan.fps) for segments in clips], plan.transition, plan.fps)
+
+
+def join_recipe(joined: Path) -> Path:
+    return joined.with_suffix(".join")
+
+
+def needs_join(joined: Path, overlaps: list[float]) -> bool:
+    recipe = join_recipe(joined)
+    made_with = read_json(recipe) if recipe.exists() else [0.0] * len(overlaps)
+    return not joined.exists() or made_with != overlaps
+
+
+def join_parts(parts: list[Path], joined: Path, overlaps: list[float], plan: Plan) -> None:
+    faded = sum(1 for overlap in overlaps if overlap)
+    logger.info("joining %d clip(s)%s", len(parts), f", crossfading {faded} cut(s)" if faded else "")
+    ffmpeg.join(parts, joined, overlaps, plan.bitrate)
+    write_json(join_recipe(joined), overlaps)
 
 
 def spoken_segments(cache: Path) -> list[tuple[float, float, str]]:
@@ -359,38 +382,41 @@ def beat_times(root: Path, edit: dict, length: float) -> list[float]:
     return []
 
 
-def immovable_cuts(plan: Plan, before: list, length: float) -> str | None:
+def immovable_cuts(plan: Plan, before: list, length: float, overlaps: list[float]) -> str | None:
     if plan.stabilize and not ffmpeg.can_stabilize():
         return "this ffmpeg has no vidstab and a new cut would lose the stabilization"
-    if not matches_timeline(before, length, plan.fps):
+    if not matches_timeline(before, length, plan.fps, overlaps):
         return "base.mov was not cut from this plan"
     return None
 
 
-def beat_fitted_base(plan: Plan, work: Path, beats: list[float], length: float, texts: list[dict]) -> tuple[Path, list, list]:
+def beat_fitted_base(plan: Plan, work: Path, beats: list[float], length: float, texts: list[dict]) -> tuple[Path, list, list, list[float]]:
     base = work / "base.mov"
     uncut = [[(0.0, length, 1.0)]]
     if not beats:
-        return base, uncut, uncut
+        return base, uncut, uncut, []
     if not all(Path(clip.path).exists() for clip in plan.clips):
         logger.warning("a source recording is gone, so the cuts stay where they are; only the texts move to the beat")
-        return base, uncut, uncut
+        return base, uncut, uncut, []
     before = [clip_segments(plan, index, work) for index in range(len(plan.clips))]
-    reason = immovable_cuts(plan, before, length)
+    overlaps = clip_overlaps(plan, before)
+    reason = immovable_cuts(plan, before, length, overlaps)
     if reason:
         logger.warning("%s, so the cuts stay where they are; only the texts move to the beat", reason)
-        return base, uncut, uncut
+        return base, uncut, uncut, []
     spoken = [] if plan.trim else spoken_segments(work / CAPTIONS)
-    kept = footage_to_keep(before, texts, spoken, plan.fps)
-    after = fit_to_beats(before, [clip.duration for clip in plan.clips], beats, plan.trim, plan.fps, kept)
+    kept = footage_to_keep(before, texts, spoken, plan.fps, overlaps)
+    after = fit_to_beats(before, [clip.duration for clip in plan.clips], beats, plan.trim, plan.fps, kept, overlaps)
     if after == before:
-        return base, before, after
+        return base, before, after, overlaps
+    if clip_overlaps(plan, after) != overlaps:
+        logger.warning("a clip cut on the beat would be too short for its crossfade, so the cuts stay where they are; only the texts move to the beat")
+        return base, uncut, uncut, []
     fitted = work / "base.beat.mov"
     parts = encode_parts(plan, work, fitted, after)
-    if not fitted.exists():
-        logger.info("joining clips cut on the beat")
-        ffmpeg.join(parts, fitted)
-    return fitted, before, after
+    if needs_join(fitted, overlaps):
+        join_parts(parts, fitted, overlaps, plan)
+    return fitted, before, after, overlaps
 
 
 def placed_items(texts: list[dict], move, beats: list[float], length: float) -> list[dict]:
@@ -441,14 +467,14 @@ def render_item(root: Path, plan: Plan, work: Path, ready: Path, profile: Profil
     validate_layers(edit, processed, lambda name: asset(root, name) is not None)
     check_clip_lengths(root, edit.get("overlays", []))
     beats = beat_times(root, edit, processed)
-    base, before, after = beat_fitted_base(plan, work, beats, processed, edit.get("texts", []) + edit.get("overlays", []))
+    base, before, after, overlaps = beat_fitted_base(plan, work, beats, processed, edit.get("texts", []) + edit.get("overlays", []))
     length = ffmpeg.duration(base)
     recut = after != before
     if recut:
         logger.info("cut on the beat: %.1fs becomes %.1fs", processed, length)
 
     def move(time: float) -> float:
-        return remap(time, before, after, plan.fps)
+        return remap(time, before, after, plan.fps, overlaps)
 
     bottom_limit = profile.bottom_limit(plan.width, plan.height, length)
     placed_layers = placed_edit(edit, move, beats, length)
@@ -496,12 +522,12 @@ def process_item(name: str, sources: list[Path], root: Path, kind: str | None, p
     video = ready / "video.mp4"
     base = work / "base.mov"
     parts = encode_parts(plan, work, base)
-    rejoined = not base.exists()
+    overlaps = clip_overlaps(plan, [clip_segments(plan, index, work) for index in range(len(plan.clips))])
+    rejoined = needs_join(base, overlaps)
     if rejoined:
         for stale in (CAPTIONS, MOVED_CAPTIONS, "captions.json", "captions.srt"):
             (work / stale).unlink(missing_ok=True)
-        logger.info("joining clips")
-        ffmpeg.join(parts, base)
+        join_parts(parts, base, overlaps, plan)
     language = make_captions(base, ready, work)
     if rejoined or not video.exists():
         render_item(root, plan, work, ready, profile)

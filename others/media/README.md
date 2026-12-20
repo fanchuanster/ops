@@ -255,7 +255,19 @@ Outlets add their own stages after `ready/`, such as `uploaded/` for YouTube.
    host the encoder is `h264_videotoolbox` at 12 Mbps for 1080p, 24 Mbps for
    1440p and 45 Mbps for 4K. The container uses libx264 with the same caps. A
    clip is re-encoded only when its filter graph changes.
-4. **Join** with stream copy into `work/<slug>/base.mov`.
+4. **Join** into `work/<slug>/base.mov`, with a 0.5 s crossfade at each cut
+   between clips: the picture dissolves (`xfade`) and the sound crossfades
+   at equal power (`acrossfade`), so a joined video doesn't jump from one
+   recording to the next. Each crossfade overlaps the clips, so the video is
+   that much shorter than its clips added up, and the beat re-cut counts each
+   clip from where its crossfade starts. Set `transition` in `plan.json` to
+   change the length, or to `0` for hard cuts. A cut gets no crossfade when
+   either clip is shorter than three crossfades, and a beat re-cut that would
+   make a clip that short keeps the cuts where they are. Plans written before
+   crossfades have no `transition`, so they keep their hard cuts and their
+   corrected captions. A join with crossfades is re-encoded; one without is
+   a stream copy. `base.join` records the crossfades it was made with, and a
+   change to them joins again.
 5. **Render** `ready/<slug>/video.mp4` from `base.mov` and `edit.json`:
    - On-screen texts are drawn with Pillow, white with a black outline, and
      overlaid with fades, never below the profile's `bottom_limit`. Homebrew's

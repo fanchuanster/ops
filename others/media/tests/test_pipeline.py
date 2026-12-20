@@ -50,6 +50,9 @@ from media.pipeline import (
     thumbnail_filter,
     caption_texts,
     CAPTION_ANCHOR,
+    clip_spans,
+    join_graph,
+    transitions,
 )
 from media.profile import Profile
 
@@ -590,4 +593,40 @@ def test_a_cut_made_of_many_rounded_segments_still_matches_its_plan():
 def test_srt_lines_are_numbered_and_timed_to_the_millisecond():
     assert srt_text([(0.5, 2.0, " one "), (2.0, 2.5, " "), (3661.25, 3662.0, "two")]) == (
         "1\n00:00:00,500 --> 00:00:02,000\none\n\n2\n01:01:01,250 --> 01:01:02,000\ntwo\n"
+    )
+
+
+def test_new_plans_crossfade_between_clips_and_older_plans_keep_their_hard_cuts():
+    assert make_plan("walk", [clip()], 0.0).transition == 0.5
+    older = make_plan("walk", [clip()], 0.0).as_json()
+    del older["transition"]
+    assert Plan.from_json(older).transition == 0.0
+
+
+def test_a_crossfade_lasts_whole_frames_and_skips_a_clip_too_short_to_hold_it():
+    assert transitions([4.0, 3.0, 1.2, 5.0], 0.5, 24) == [pytest.approx(12 / 24), 0.0, 0.0]
+    assert transitions([4.0, 3.0], 0.0, 30) == [0.0]
+
+
+def test_a_crossfade_starts_the_next_clip_before_the_last_one_ends():
+    assert clip_spans([[(0.0, 4.0, 1.0)], [(0.0, 3.0, 1.0)]], 30, [0.5]) == [(0.0, 4.0), (3.5, 6.5)]
+
+
+def test_text_times_follow_the_footage_across_a_crossfade():
+    before = [[(0.0, 4.0, 1.0)], [(0.0, 3.0, 1.0)]]
+    after = [[(0.0, 3.5, 1.0)], [(0.0, 3.0, 1.0)]]
+    assert remap(5.0, before, after, 30, [0.5]) == 4.5
+    assert matches_timeline(before, 6.5, 30, [0.5])
+
+
+def test_beats_are_counted_from_where_the_crossfade_starts_the_next_clip():
+    fitted = fit_to_beats([[(0.0, 4.3, 1.0)], [(0.0, 3.0, 1.0)]], [4.3, 3.0], [float(beat) for beat in range(9)], False, 30, overlaps=[0.5])
+    assert fitted == [[(0.0, 4.0, 1.0)], [(0.0, 2.5, 1.0)]]
+
+
+def test_clips_dissolve_into_each_other_and_a_cut_without_room_is_joined_hard():
+    assert join_graph([4.0, 3.0, 5.0], [0.5, 0.0]) == (
+        "[0:v][1:v]xfade=transition=fade:duration=0.5:offset=3.5[v1];"
+        "[0:a][1:a]acrossfade=d=0.5:c1=qsin:c2=qsin[a1];"
+        "[v1][a1][2:v][2:a]concat=n=2:v=1:a=1[v][a]"
     )
