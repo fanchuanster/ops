@@ -1,18 +1,28 @@
-# market-digest — daily market bullets from 小翠時政財經 to X
+# market-digest — daily bullets from two YouTube shows to X
 
-Every weekday the channel posts a market show around 9:30 am Toronto time. This job
-reads the newest video's Chinese subtitles and has Claude turn every point of the
-show into a bullet. It then posts them to X as two threads: one in English and one
-in Simplified Chinese. This project is separate from NobleSee: its rules don't apply here.
+It follows two channels, listed in `CHANNELS` in `digest.mjs`:
+
+- **小翠時政財經**: a market show every weekday around 9:30 am Toronto time.
+- **天亮論政** (章天亮): a live stream every evening, weekends included, from about
+  8:45 pm. Only the full episodes count, the ones titled "天亮論政第N集". Shorts and
+  the morning highlight clips are ignored.
+
+For each show, the job reads the newest video's Chinese subtitles and has Claude
+turn every point into a bullet. It then posts them to X as two threads: one in
+English and one in Simplified Chinese. The same rules apply to both shows. The
+evening threads begin with 🌙 and "evening rundown" / "晚间要点", so they are
+easy to tell from the morning ones. This project is separate from NobleSee: its rules don't apply here.
 
 - `digest.mjs`: pure rules. Reading the feed, choosing the video, cleaning the
   subtitles, the prompt, and fitting the bullets into X's 280 count. Tested in
   `digest.test.mjs`.
 - `run.mjs`: the feed fetch, `yt-dlp`, `claude -p` and posting through `../x`.
   `node run.mjs --dry-run` prints the two posts without sending them.
-- `market-digest.plist`: the launchd job, run every 10 minutes from 10:00 to 15:50 local time.
+- `market-digest.plist`: the launchd job. It runs every 10 minutes from 10:00 to 15:50
+  and from 22:00 to 23:50 local time, and every run checks both channels.
 - `state/posted.json` (gitignored): the X post ids for each video, so nothing is
-  posted twice. `logs/run.log` (gitignored): every run.
+  posted twice. The evening show's entries are keyed by episode number, not by
+  video id, so a re-uploaded episode is not posted again. `logs/run.log` (gitignored): every run.
 
 ## Setup (once)
 
@@ -57,9 +67,10 @@ only, or both will post the same show.
   metaphorical bullets that still say what happened, and forbids Chinese
   leaders, the Party and its sore subjects. The code also drops any bullet that
   names Xi Jinping or the Party, in case the model slips.
-- **The source is not named in the posts.** The header has no "via", the prompt
-  forbids naming the show or its host, and the code drops any bullet that names
-  it. The bullets are a rewritten summary of the points, never quotes.
+- **The source is not named in the posts.** The header has no "via", and Claude is
+  never told the show's name: the prompt says "a YouTube show" and leaves out the
+  title's episode tag. The prompt also forbids naming the show or its host. The
+  code drops any bullet that names either show or host, in Chinese or in English. The bullets are a rewritten summary of the points, never quotes.
 - **One thread per language.** X counts a Chinese character as 2, so mixing
   both languages would halve the room in every post.
 - **Every point, as a thread.** One 280 post holds about 4 bullets, and a show
@@ -69,6 +80,14 @@ only, or both will post the same show.
 - **A thread survives a failure halfway.** The composed posts are saved before
   the first goes out, and each id as it is posted. The next run finishes the
   same thread instead of summarizing again and starting a second one.
+- **Evening runs, and the morning ones catch up.** The evening stream ends around
+  10 pm and its subtitles take an hour or more to appear. If they are not up by
+  23:50, the next morning's runs post it, because it is still under 30 hours old.
+  One channel failing does not stop the other in the same run.
+- **Too few bullets means skip, not retry.** The evening show is mostly about
+  Chinese politics, which the rules leave out. If fewer than 2 bullets survive,
+  the episode is marked skipped in the state file. Otherwise every 10-minute run
+  would summarize it again, each time with another Claude call.
 - **The RSS feed is flaky.** It answers 503 now and then, so it is retried 5
   times with backoff. A failure goes to the log, and to a macOS notification that on mini2 nobody
   sees, so check `logs/run.log` there.

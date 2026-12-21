@@ -1,7 +1,9 @@
 import assert from "node:assert/strict"
 import { describe, it } from "node:test"
 import { xLength } from "../x/post.mjs"
-import { composeThread, headers, offLimits, parseBullets, parseFeed, parseListing, pickVideo, threadDone, vttText } from "./digest.mjs"
+import { CHANNELS, channelVideos, promptTitle, summaryPrompt, composeThread, headers, offLimits, parseBullets, parseFeed, parseListing, pickVideo, threadDone, tooFewBullets, vttText } from "./digest.mjs"
+
+const [XIAOCUI, TIANLIANG] = CHANNELS
 
 const FEED = `<feed><entry>
   <yt:videoId>new1</yt:videoId><title>今日 &amp; 美股</title><published>2026-12-14T14:31:20+00:00</published>
@@ -26,7 +28,7 @@ describe("Live tab listing", () => {
 })
 
 describe("picking the video", () => {
-  const entries = parseFeed(FEED)
+  const entries = channelVideos(XIAOCUI, parseFeed(FEED))
   const at = (iso) => new Date(iso)
 
   it("takes the newest video of the day", () => {
@@ -54,6 +56,29 @@ describe("picking the video", () => {
   it("posts nothing on a day without a new video", () => {
     assert.match(pickVideo(entries, {}, at("2026-12-16T16:00:00Z")).skip, /no new video yet/)
   })
+
+  it("never retries a video whose summary was skipped", () => {
+    assert.match(pickVideo(entries, { new1: { skipped: "too few" } }, at("2026-12-14T16:00:00Z")).skip, /was skipped/)
+  })
+})
+
+describe("a show with numbered episodes", () => {
+  const uploads = [
+    { id: "short1", title: "花23萬買工作？#天亮論政", published: "2026-12-20T14:15:00Z" },
+    { id: "clip1", title: "盧特尼克國會舌戰群儒【每日直播精華｜天亮論政】", published: "2026-12-20T12:00:00Z" },
+    { id: "stream1", title: "黃仁勳焦頭爛額(天亮論政第2199集 20261220)", published: "2026-12-20T02:06:00Z" },
+    { id: "reup1", title: "黃仁勳焦頭爛額(天亮論政第2199集20261220)", published: "2026-12-20T03:10:00Z" },
+  ]
+
+  it("keeps only the full episodes, not shorts or clips", () => {
+    assert.deepEqual(channelVideos(TIANLIANG, uploads).map((v) => v.id), ["stream1", "reup1"])
+  })
+
+  it("posts an episode once, even when it is uploaded twice", () => {
+    const videos = channelVideos(TIANLIANG, uploads)
+    const posted = { [videos[0].key]: { en: "1", zh: "2" } }
+    assert.match(pickVideo(videos, posted, new Date("2026-12-20T05:00:00Z")).skip, /already posted/)
+  })
 })
 
 describe("subtitles", () => {
@@ -65,15 +90,39 @@ describe("subtitles", () => {
 
 describe("posts", () => {
   it("dates the headers in Toronto time", () => {
-    assert.deepEqual(headers("2026-12-15T03:00:00Z"), {
+    assert.deepEqual(headers("2026-12-15T03:00:00Z", XIAOCUI), {
       en: "📺 Dec 14 rundown:",
       zh: "📺 12月14日节目要点",
+    })
+  })
+
+  it("marks the evening show apart from the morning one", () => {
+    assert.deepEqual(headers("2026-12-21T02:06:00Z", TIANLIANG), {
+      en: "🌙 Dec 20 evening rundown:",
+      zh: "🌙 12月20日晚间要点",
     })
   })
 
   it("reads bullets from the summary and strips their markers", () => {
     const out = 'Here:\n{"en": ["• Fed hikes 25bp", "2. Nvidia falls"], "zh": ["美联储加息", "英伟达下跌"]}'
     assert.deepEqual(parseBullets(out), { en: ["Fed hikes 25bp", "Nvidia falls"], zh: ["美联储加息", "英伟达下跌"] })
+  })
+
+  it("drops any bullet that names either show in English", () => {
+    const out = '{"en": ["Zhang Tianliang says chips rise", "Xiaocui notes gold", "Fed hikes", "Oil slips"], "zh": ["美联储加息", "油价下跌"]}'
+    assert.deepEqual(parseBullets(out).en, ["Fed hikes", "Oil slips"])
+  })
+
+  it("never tells Claude the show's name", () => {
+    const video = { title: "黃仁勳焦頭爛額之際，黃樂現身上海(天亮論政第2199集 20261220)" }
+    assert.equal(promptTitle(TIANLIANG, video.title), "黃仁勳焦頭爛額之際，黃樂現身上海")
+    assert.doesNotMatch(summaryPrompt(TIANLIANG, video, "字幕"), /天亮論政|章天亮/)
+    assert.doesNotMatch(summaryPrompt(XIAOCUI, { title: "美股收盤" }, "字幕"), /小翠|時政財經/)
+  })
+
+  it("keeps a number that starts a bullet", () => {
+    const out = '{"en": ["1. 3.5% inflation sticks", "2023 lithium auctions soar"], "zh": ["1、2023年8月锂矿拍卖", "40万元一吨"]}'
+    assert.deepEqual(parseBullets(out), { en: ["3.5% inflation sticks", "2023 lithium auctions soar"], zh: ["2023年8月锂矿拍卖", "40万元一吨"] })
   })
 
   it("never credits the host", () => {
@@ -91,12 +140,18 @@ describe("posts", () => {
     assert.deepEqual(parseBullets(out), { en: ["Fed hikes", "Oil slips"], zh: ["美联储加息", "油价下跌"] })
   })
 
+  it("strips the evening host's attribution and drops any bullet naming the show", () => {
+    const out = '{"en": ["Fed hikes", "Oil slips"], "zh": ["章天亮认为芯片要涨", "天亮論政独家", "据章天亮报道油价下跌"]}'
+    assert.deepEqual(parseBullets(out).zh, ["芯片要涨"])
+  })
+
   it("keeps a bullet about the city of Xi'an", () => {
     assert.equal(offLimits("Xi'an factory output rises"), false)
   })
 
-  it("refuses a summary with too few bullets", () => {
-    assert.throws(() => parseBullets('{"en": ["one"], "zh": ["一", "二"]}'), /fewer than 2 en bullets/)
+  it("flags a summary left with too few bullets", () => {
+    assert.match(tooFewBullets(parseBullets('{"en": ["one"], "zh": ["一", "二"]}')), /fewer than 2 en bullets/)
+    assert.equal(tooFewBullets(parseBullets('{"en": ["one", "two"], "zh": ["一", "二"]}')), null)
   })
 
   it("keeps every bullet, spilling into replies, each post within 280", () => {

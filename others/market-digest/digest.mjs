@@ -1,7 +1,9 @@
 import { TEXT_LIMIT, xLength } from "../x/post.mjs"
 
-export const CHANNEL_ID = "UCOhck8oLoIwSJzmwYMXsSnQ"
-export const CHANNEL_NAME = "小翠時政財經"
+export const CHANNELS = [
+  { id: "UCOhck8oLoIwSJzmwYMXsSnQ", name: "小翠時政財經", emoji: "📺", label: { en: "rundown", zh: "节目要点" } },
+  { id: "UCeAMIRsask6nmeUNYa4XZxw", name: "天亮論政", episode: /天亮論政第\s*(\d+)\s*集/, emoji: "🌙", label: { en: "evening rundown", zh: "晚间要点" } },
+]
 export const FRESH_HOURS = 30
 export const MIN_BULLETS = 2
 
@@ -33,10 +35,20 @@ export function threadDone(entry, lang) {
   return Boolean(thread?.posts?.length) && thread.ids.length === thread.posts.length
 }
 
+export function channelVideos(channel, entries) {
+  if (!channel.episode) return entries.map((entry) => ({ ...entry, key: entry.id }))
+  return entries.flatMap((entry) => {
+    const m = entry.title.match(channel.episode)
+    return m ? [{ ...entry, key: `${channel.id}:${m[1]}` }] : []
+  })
+}
+
 export function pickVideo(entries, posted, now = new Date()) {
   const [latest] = [...entries].sort((a, b) => b.published.localeCompare(a.published))
-  if (!latest) return { skip: "the feed has no videos" }
-  if (threadDone(posted[latest.id], "en") && threadDone(posted[latest.id], "zh")) return { skip: `latest video ${latest.id} is already posted` }
+  if (!latest) return { skip: "the feed has no episodes" }
+  const entry = posted[latest.key]
+  if (entry?.skipped) return { skip: `latest video ${latest.id} was skipped: ${entry.skipped}` }
+  if (threadDone(entry, "en") && threadDone(entry, "zh")) return { skip: `latest video ${latest.id} is already posted` }
   const ageHours = (now - new Date(latest.published)) / 3_600_000
   if (ageHours > FRESH_HOURS) return { skip: `latest video ${latest.id} is ${Math.round(ageHours)}h old; no new video yet` }
   return { video: latest }
@@ -59,16 +71,19 @@ export function torontoDate(iso) {
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
-export function headers(iso) {
+export function headers(iso, channel) {
   const { month, day } = torontoDate(iso)
   return {
-    en: `📺 ${MONTHS[month - 1]} ${day} rundown:`,
-    zh: `📺 ${month}月${day}日节目要点`,
+    en: `${channel.emoji} ${MONTHS[month - 1]} ${day} ${channel.label.en}:`,
+    zh: `${channel.emoji} ${month}月${day}日${channel.label.zh}`,
   }
 }
 
-export function summaryPrompt(video, transcript) {
-  return `Below is the Chinese transcript of today's episode of the YouTube show ${CHANNEL_NAME}, titled "${video.title}".
+export const promptTitle = (channel, title) =>
+  (channel.episode ? title.replace(new RegExp(`[(（]?[^()（）]*${channel.episode.source}[^()（）]*[)）]?`), "") : title).trim()
+
+export function summaryPrompt(channel, video, transcript) {
+  return `Below is the Chinese transcript of today's episode of a YouTube show, titled "${promptTitle(channel, video.title)}".
 
 Turn every distinct point the episode makes into a bullet: the economy and markets, companies and technology, politics and society, whatever the show covers. Typically 5 to 12 bullets; merge repeats, but don't drop a point because it is small. Leave out only ads and channel promotion. State each point directly, never attributed to the host, the show or a speaker (no "主持人", "the host says"), and never name the show, its channel or its host; never give investment advice.
 
@@ -89,14 +104,14 @@ Transcript:
 ${transcript}`
 }
 
-const MARKER = /^[\s•\-*\d.、]+/
-const ATTRIBUTION = /^(?:主持人|节目|小翠)(?:认为|称|表示|指出|说)?[，,:：\s]*|^(?:the )?host(?: says| thinks| argues| believes| notes)?(?: that)?[:,\s]*/i
+const MARKER = /^\s*(?:[•\-*]\s*|\d+(?:[.)]\s+|、\s*))*/
+const ATTRIBUTION = /^(?:主持人|节目|小翠|章天亮)(?:认为|称|表示|指出|说)?[，,:：\s]*|^(?:the )?host(?: says| thinks| argues| believes| notes)?(?: that)?[:,\s]*/i
 
 const OFF_LIMITS = /习近平|習近平|习主席|習主席|总书记|總書記|中共|共产党|共產黨|包子|小熊维尼|小熊維尼|\bXi\b(?!['’]an)|Jinping|\bCCP\b|Communist Party|Winnie/i
 
 export const offLimits = (bullet) => OFF_LIMITS.test(bullet)
 
-const SOURCE = /小翠|時政財經|时政财经/
+const SOURCE = /小翠|時政財經|时政财经|章天亮|天亮論政|天亮论政|Xiao ?cui|Tian ?liang/i
 
 export const namesSource = (bullet) => SOURCE.test(bullet)
 
@@ -111,11 +126,12 @@ export function parseBullets(output) {
   if (start < 0 || end < start) throw new Error(`summary is not JSON: ${output.slice(0, 200)}`)
   const parsed = JSON.parse(output.slice(start, end + 1))
   const clean = (list) => (Array.isArray(list) ? list : []).map(withoutAttribution).filter((b) => b && !offLimits(b) && !namesSource(b))
-  const bullets = { en: clean(parsed.en), zh: clean(parsed.zh) }
-  for (const lang of ["en", "zh"]) {
-    if (bullets[lang].length < MIN_BULLETS) throw new Error(`summary has fewer than ${MIN_BULLETS} ${lang} bullets`)
-  }
-  return bullets
+  return { en: clean(parsed.en), zh: clean(parsed.zh) }
+}
+
+export function tooFewBullets(bullets) {
+  const short = ["en", "zh"].find((lang) => bullets[lang].length < MIN_BULLETS)
+  return short ? `fewer than ${MIN_BULLETS} ${short} bullets survived the rules` : null
 }
 
 export function composeThread(header, bullets, limit = TEXT_LIMIT) {
