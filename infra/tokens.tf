@@ -32,7 +32,7 @@ locals {
   zone_scope    = { "com.cloudflare.api.account.zone.${var.zone_id}" = "*" }
 
   deployer_account_permissions = {
-    account_api_tokens_read = "eb56a6953c034b9d97dd838155666f06"
+    account_api_tokens_read = "eb56a6953c034b9d97dd838155666f06" # checkov:skip=CKV_SECRET_6: a public Cloudflare permission group ID
     account_settings_read   = "c1fde68c7bcc44588cbb6ddbc16d6480"
     cloudflare_tunnel_write = "c07321b023e944ff818fec44d8203567"
     r2_storage_write        = "bf7481a1826f439697cb59a20b22293e"
