@@ -1,0 +1,82 @@
+name: openbao
+
+services:
+  tls:
+    image: alpine/openssl:latest
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        [ -s /tls/key.pem ] && [ -s /tls/cert.pem ] && exit 0
+        openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 3650 \
+          -subj /CN=openbao -addext "subjectAltName=DNS:mini2.local,DNS:mini2,DNS:openbao,DNS:localhost,IP:127.0.0.1" \
+          -keyout /tls/key.pem -out /tls/cert.pem
+        chown 100:1000 /tls/key.pem /tls/cert.pem
+        chmod 400 /tls/key.pem
+        chmod 444 /tls/cert.pem
+    volumes:
+      - tls:/tls
+
+  openbao:
+    image: openbao/openbao:2.7.4
+    restart: unless-stopped
+    depends_on:
+      tls:
+        condition: service_completed_successfully
+    command: server
+    cap_add: [IPC_LOCK]
+    mem_limit: 512m
+    ports:
+      - "8200:8200"
+    environment:
+      SEAL_KEY: ${SEAL_KEY:?}
+      BAO_ADDR: https://127.0.0.1:8200
+      BAO_CACERT: /tls/cert.pem
+    configs:
+      - source: server
+        target: /openbao/config/server.hcl
+    volumes:
+      - data:/openbao/file
+      - tls:/tls:ro
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "5"
+    healthcheck:
+      test: ["CMD", "bao", "status"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+configs:
+  server:
+    content: |
+      ui           = true
+      api_addr     = "https://mini2.local:8200"
+      cluster_addr = "https://openbao:8201"
+
+      storage "raft" {
+        path    = "/openbao/file"
+        node_id = "mini2"
+      }
+
+      listener "tcp" {
+        address       = "0.0.0.0:8200"
+        tls_cert_file = "/tls/cert.pem"
+        tls_key_file  = "/tls/key.pem"
+      }
+
+      seal "static" {
+        current_key_id = "1"
+        current_key    = "env://SEAL_KEY"
+      }
+
+      audit "file" "stdout" {
+        options {
+          file_path = "stdout"
+        }
+      }
+
+volumes:
+  data:
+  tls:
