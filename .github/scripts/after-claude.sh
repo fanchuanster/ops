@@ -20,7 +20,8 @@ fi
 if [ "$head" != "$SHA" ]; then
   echo "clean=false" >> "$out"
   if [ "$ROUND" -lt "$MAX_ROUNDS" ]; then
-    gh workflow run pr-pipeline.yml --repo "$REPO" --ref "$REF" -f pr="$PR" -f round=$((ROUND + 1))
+    gh workflow run pr-pipeline.yml --repo "$REPO" --ref "$REF" -f pr="$PR" -f round=$((ROUND + 1)) \
+      || hold "fixes were pushed but the next round could not be started (run $GITHUB_RUN_ID); re-run the PR pipeline."
   else
     hold "the PR still needed fixes after $MAX_ROUNDS rounds of review, tests and fixes (run $GITHUB_RUN_ID)."
   fi
