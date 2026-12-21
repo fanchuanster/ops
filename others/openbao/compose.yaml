@@ -61,7 +61,7 @@ services:
       BAO_CACERT: /tls/cert.pem
       BACKUP_ROLE_ID: ${BACKUP_ROLE_ID:-}
       BACKUP_SECRET_ID: ${BACKUP_SECRET_ID:-}
-      BACKUP_DEST: r2:${BACKUP_R2_BUCKET:-openbao-backups}
+      BACKUP_DEST: r2:recirc-backups/openbao
       RCLONE_CONFIG_R2_TYPE: s3
       RCLONE_CONFIG_R2_PROVIDER: Cloudflare
       RCLONE_CONFIG_R2_ENDPOINT: ${BACKUP_R2_ENDPOINT:-}
