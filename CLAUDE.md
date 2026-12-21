@@ -157,11 +157,11 @@ effect in `Reader`, and `window.location.assign` in `UploadForm`.
 ## 2.4 Working in this repo
 
 - **Branches.** `main` is default, `wen_dev` is the working branch.
-  Single maintainer, no review gate: merge `wen_dev` into `main`
-  locally, push, then `bash .reset.sh`, which recreates `wen_dev` off
-  the fresh `main` — never delete it as part of the merge. Keep real
-  merge commits with a message describing the diff.
-- **After a push, say what was pushed and stop.** No PR reminders.
+  Every change reaches `main` through a pull request from `wen_dev`,
+  never a local merge, because the GitHub repo runs a review on pull
+  requests. Keep real merge commits with a message describing the diff.
+  After the merge, `bash .reset.sh` recreates `wen_dev` off the fresh
+  `main`. Never delete it as part of the merge.
 - **Nothing enters Cloudflare except through Terraform.** `infra/` is
   the record; a hand-made resource is in no state file and no diff. Use
   the CLI and dashboard to read.
