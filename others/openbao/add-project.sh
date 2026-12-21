@@ -3,6 +3,7 @@ set -eu
 
 project=${1:?usage: BAO_TOKEN=... ./add-project.sh <project>}
 case "$project" in *[!a-z0-9-]*) echo "project must be a-z, 0-9 or -" >&2; exit 1 ;; esac
+case "$project" in default|root) echo "$project is a built-in OpenBao policy" >&2; exit 1 ;; esac
 : "${BAO_TOKEN:?}"
 export BAO_TOKEN
 
