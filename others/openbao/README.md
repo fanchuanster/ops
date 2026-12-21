@@ -43,13 +43,16 @@ bao kv get -field=api_key kv/tax/resend
 
 ## Backup
 
-The `backup` service saves a snapshot to the private R2 bucket `openbao-backups` when it starts and
-every 24 hours, and reads each upload back to compare it. `history/` keeps 90 days; `latest.snap`
-never expires, so a stopped backup can't age out the last copy. With no backup for 25 hours the
+The `backup` service saves a snapshot to the `openbao/` folder of kj's private R2 bucket
+`recirc-backups` when it starts and every 24 hours, and reads each upload back to compare it. After
+a good backup it removes snapshots older than 90 days from `openbao/history/`; `latest.snap` always
+stays, so a stopped backup can't age out the last copy. The bucket's own 21-day rules cover only
+kj's `db/`, `base/` and `wal/`: never add one for the whole bucket. With no backup for 25 hours the
 container turns unhealthy. Snapshots are encrypted: they are useless without `SEAL_KEY`.
 
-Set it up once, after the first run. `infra/openbao.tf` makes the bucket and a token that reaches
-only that bucket, and the vault login it uses can only take snapshots.
+Set it up once, after the first run. `infra/openbao.tf` makes a token for
+that bucket only (R2 can't limit one to a folder, so it also reaches kj's backups), and the vault
+login it uses can only take snapshots.
 
 ```bash
 ../../infra/tf apply
@@ -62,7 +65,7 @@ docker --context mini2 exec openbao-backup-1 backup.sh now
 ## Restore anywhere
 
 Needs only Docker, this folder, `SEAL_KEY` from the password manager and a snapshot. Without any
-working R2 key, download `latest.snap` from the Cloudflare dashboard (R2, `openbao-backups`).
+working R2 key, download `latest.snap` from the Cloudflare dashboard (R2, `recirc-backups/openbao/`).
 
 ```bash
 cp .env.template .env                     # then fill in SEAL_KEY only

@@ -3,7 +3,7 @@
 Terraform for the Cloudflare resources the site runs on: the R2 artifact
 bucket, DNS, the tunnel that serves the site from mini2, its cache rules, the
 application's bucket-scoped R2 token, and the tokens and state bucket Terraform
-itself runs with. `openbao.tf` adds the backup bucket and token of the shared
+itself runs with. `openbao.tf` adds the R2 backup token of the shared
 vault in `others/openbao`. The app's code runs on mini2 and is deployed with Docker
 Compose (`apps/web/mini2/`), not from here.
 

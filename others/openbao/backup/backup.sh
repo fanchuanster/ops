@@ -28,6 +28,7 @@ snapshot() {
   if bao operator raft snapshot save "$file" && upload "$file" "$key" && upload "$file" "$BACKUP_DEST/latest.snap"; then
     log "$key $(wc -c < "$file") bytes, read back and matched"
     touch /tmp/last-success
+    rclone delete --min-age 90d "$BACKUP_DEST/history" || log "could not remove snapshots older than 90 days"
     rm -rf "$work"
     return 0
   fi
