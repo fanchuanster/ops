@@ -44,8 +44,8 @@ bao kv get -field=api_key kv/tax/resend
 ## Backup
 
 The `backup` service saves a snapshot to the private R2 bucket `openbao-backups` when it starts and
-every 6 hours, and reads each upload back to compare it. `history/` keeps 90 days; `latest.snap`
-never expires, so a stopped backup can't age out the last copy. With no backup for 7 hours the
+every 24 hours, and reads each upload back to compare it. `history/` keeps 90 days; `latest.snap`
+never expires, so a stopped backup can't age out the last copy. With no backup for 25 hours the
 container turns unhealthy. Snapshots are encrypted: they are useless without `SEAL_KEY`.
 
 Set it up once, after the first run. `infra/openbao.tf` makes the bucket and a token that reaches
@@ -71,7 +71,7 @@ DOCKER_CONTEXT_NAME=$(docker context show) ./restore.sh latest.snap
 ```
 
 It only restores into a new, empty vault. The original root token, recovery keys and project logins
-work again. Changes made after the snapshot are lost, at most 6 hours. Keep the Cloudflare login
+work again. Changes made after the snapshot are lost, at most 24 hours. Keep the Cloudflare login
 outside the vault, or the snapshot is out of reach when it is needed.
 
 `docker compose down -v` here deletes the vault.

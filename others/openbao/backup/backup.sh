@@ -42,7 +42,7 @@ case "${1:-}" in
     exit $?
     ;;
   healthy)
-    [ -n "$(find /tmp/last-success -mmin -420 2>/dev/null)" ]
+    [ -n "$(find /tmp/last-success -mmin -1500 2>/dev/null)" ]
     exit $?
     ;;
 esac
@@ -50,7 +50,7 @@ esac
 configured || log "not configured: run ./setup-backup.sh"
 while :; do
   if configured && snapshot; then
-    sleep 21600
+    sleep 86400
   else
     log "no backup made, trying again in 5 minutes"
     sleep 300
