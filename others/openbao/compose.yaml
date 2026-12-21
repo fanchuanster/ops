@@ -8,7 +8,7 @@ services:
       - |
         [ -s /tls/key.pem ] && [ -s /tls/cert.pem ] && exit 0
         openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 3650 \
-          -subj /CN=openbao -addext "subjectAltName=DNS:mini2.local,DNS:mini2,DNS:openbao,DNS:localhost,IP:127.0.0.1" \
+          -subj /CN=openbao -addext "subjectAltName=DNS:mini2.taild10afa.ts.net,DNS:mini2.local,DNS:mini2,DNS:openbao,DNS:localhost,IP:127.0.0.1" \
           -keyout /tls/key.pem -out /tls/cert.pem
         chown 100:1000 /tls/key.pem /tls/cert.pem
         chmod 400 /tls/key.pem
@@ -48,11 +48,44 @@ services:
       timeout: 5s
       retries: 5
 
+  backup:
+    build: ./backup
+    image: openbao-backup
+    restart: unless-stopped
+    init: true
+    depends_on:
+      - openbao
+    mem_limit: 256m
+    environment:
+      BAO_ADDR: https://openbao:8200
+      BAO_CACERT: /tls/cert.pem
+      BACKUP_ROLE_ID: ${BACKUP_ROLE_ID:-}
+      BACKUP_SECRET_ID: ${BACKUP_SECRET_ID:-}
+      BACKUP_DEST: r2:${BACKUP_R2_BUCKET:-openbao-backups}
+      RCLONE_CONFIG_R2_TYPE: s3
+      RCLONE_CONFIG_R2_PROVIDER: Cloudflare
+      RCLONE_CONFIG_R2_ENDPOINT: ${BACKUP_R2_ENDPOINT:-}
+      RCLONE_CONFIG_R2_ACCESS_KEY_ID: ${BACKUP_R2_ACCESS_KEY_ID:-}
+      RCLONE_CONFIG_R2_SECRET_ACCESS_KEY: ${BACKUP_R2_SECRET_ACCESS_KEY:-}
+      RCLONE_CONFIG_R2_NO_CHECK_BUCKET: "true"
+    volumes:
+      - tls:/tls:ro
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "5"
+    healthcheck:
+      test: ["CMD", "backup.sh", "healthy"]
+      interval: 5m
+      timeout: 5s
+      start_period: 5m
+
 configs:
   server:
     content: |
       ui           = true
-      api_addr     = "https://mini2.local:8200"
+      api_addr     = "https://mini2.taild10afa.ts.net:8200"
       cluster_addr = "https://openbao:8201"
 
       storage "raft" {
