@@ -1,8 +1,10 @@
 import argparse
 import json
 import logging
+import os
 import pathlib
 import time
+from datetime import datetime
 
 import requests
 from google.auth.transport.requests import Request
@@ -15,6 +17,7 @@ SCOPES = ["https://www.googleapis.com/auth/photospicker.mediaitems.readonly", "o
 API = "https://photospicker.googleapis.com/v1"
 STATE = SECRETS / "picker_session.json"
 TIMEOUT = 60
+DOWNLOAD_TIMEOUT = (TIMEOUT, 900)
 DOWNLOADED_IDS = ".picker_downloaded_ids"
 DEFAULT_POLL_SECONDS = 5.0
 DEFAULT_PICK_SECONDS = 1800.0
@@ -101,10 +104,19 @@ def picked_items(sid: str) -> list[dict]:
 def download(item: dict, dest: pathlib.Path) -> None:
     f = item["mediaFile"]
     suffix = "=dv" if item["type"] == "VIDEO" else "=d"
-    with requests.get(f["baseUrl"] + suffix, headers=hdr(), stream=True, timeout=TIMEOUT) as r:
+    partial = dest.with_name(dest.name + ".part")
+    with requests.get(f["baseUrl"] + suffix, headers=hdr(), stream=True, timeout=DOWNLOAD_TIMEOUT) as r:
         r.raise_for_status()
-        with open(dest, "wb") as fh:
+        with open(partial, "wb") as fh:
             fh.writelines(r.iter_content(1 << 20))
+    partial.replace(dest)
+
+
+def stamp_capture_time(path: pathlib.Path, created: str | None) -> None:
+    if not created:
+        return
+    seconds = datetime.fromisoformat(created.replace("Z", "+00:00")).timestamp()
+    os.utime(path, (seconds, seconds))
 
 
 def is_processing(item: dict) -> bool:
@@ -140,6 +152,7 @@ def fetch(out: pathlib.Path) -> None:
         name = unique_name(item["mediaFile"]["filename"], item["id"], taken)
         taken.add(name)
         download(item, out / name)
+        stamp_capture_time(out / name, item.get("createTime"))
         logger.info("%s %s %s", out / name, item["type"], item.get("createTime"))
         with record.open("a") as fh:
             fh.write(item["id"] + "\n")

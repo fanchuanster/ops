@@ -88,7 +88,7 @@ def frame_rate(text: str) -> float:
 
 def created_at(tags: dict, path: Path) -> str:
     text = tags.get("com.apple.quicktime.creationdate") or tags.get("creation_time")
-    if text:
+    if text and not text.startswith("1970-01-01"):
         return datetime.fromisoformat(text.replace("Z", "+00:00")).astimezone().isoformat()
     return datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).astimezone().isoformat()
 
