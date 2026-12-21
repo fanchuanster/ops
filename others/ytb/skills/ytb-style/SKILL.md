@@ -229,6 +229,18 @@ sound, so:
      mood tags, and say so. When the owner sends a Short whose sound they like,
      read its sound credit from the page and add a row to that file. Stop before the final upload tap: show the owner
      the screen and the chosen sound, and tap upload only after they say yes.
+   - **If Mirroring times out connecting** ("Connecting to iPhone" then
+     "Timed Out", every retry), the Mac's Continuity daemon is stuck:
+     `killall rapportd sharingd` (they respawn at once), then **Connect**
+     again. Found 2026-12-21: quitting Mirroring, toggling the phone's
+     Bluetooth and re-locking it didn't help; this did, with no phone
+     restart. The phone must still be locked, and "ended due to iPhone use"
+     means it was unlocked.
+   - **Mirroring gotchas:** background typing and drags don't reach the
+     phone (a drag is a long-press and opens home-screen edit mode), so
+     take full-screen control to type a search. The Short camera remembers
+     its length: set it to **60s** before picking the video, or the trim
+     screen cuts it to 15 s. Replace any sound left from a previous Short.
    - **Without it,** the owner does those taps on the phone. The title
      doesn't matter.
 4. `ytb adopt <slug>` (a dry run) shows which upload it will update, by
