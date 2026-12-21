@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { parseArgs, promisify } from "node:util"
-import { CHANNELS, channelVideos, composeThread, headers, parseBullets, parseFeed, parseListing, pickVideo, summaryPrompt, threadDone, tooFewBullets, vttText } from "./digest.mjs"
+import { CHANNELS, channelVideos, composeThread, fitBullets, headers, parseBullets, parseFeed, parseListing, pickVideo, summaryPrompt, threadDone, tooFewBullets, vttText } from "./digest.mjs"
 
 const run = promisify(execFile)
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -113,13 +113,18 @@ async function digestVideo(channel, video, state, dryRun) {
       return STILL_LIVE_VIDEO
     }
     if (!text) return log(`${channel.name}: not ready: video ${video.id} has no Chinese subtitles yet; the next check is in 10 minutes`)
+    const head = headers(video.published, channel)
     const bullets = parseBullets(await summarize(channel, video, text))
+    for (const lang of ["en", "zh"]) {
+      const { kept, dropped } = fitBullets(head[lang], bullets[lang])
+      for (const bullet of dropped) log(`${channel.name}: dropped a ${lang} bullet too long for one post: ${bullet}`)
+      bullets[lang] = kept
+    }
     const tooFew = tooFewBullets(bullets)
     if (tooFew) {
       if (!dryRun) saveState(Object.assign(state, { [video.key]: { skipped: tooFew } }))
       return log(`${channel.name}: skipped video ${video.id}: ${tooFew}`)
     }
-    const head = headers(video.published, channel)
     for (const lang of langs) done[lang] ??= { posts: composeThread(head[lang], bullets[lang]), ids: [] }
   }
   if (dryRun) return console.log(langs.map((lang) => done[lang].posts.join("\n\n— reply —\n\n")).join("\n\n=====\n\n"))

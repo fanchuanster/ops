@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { describe, it } from "node:test"
 import { xLength } from "../x/post.mjs"
-import { CHANNELS, channelVideos, promptTitle, summaryPrompt, composeThread, headers, offLimits, parseBullets, parseFeed, parseListing, pickVideo, threadDone, tooFewBullets, vttText } from "./digest.mjs"
+import { CHANNELS, channelVideos, promptTitle, summaryPrompt, composeThread, fitBullets, headers, offLimits, parseBullets, parseFeed, parseListing, pickVideo, threadDone, tooFewBullets, vttText } from "./digest.mjs"
 
 const [XIAOCUI, TIANLIANG] = CHANNELS
 
@@ -175,6 +175,16 @@ describe("posts", () => {
 
   it("puts everything in one post when it fits", () => {
     assert.deepEqual(composeThread("Head", ["a", "b"]), ["Head\n• a\n• b"])
+  })
+
+  it("drops a bullet too long for one post and keeps the rest", () => {
+    const long = "word ".repeat(60).trim()
+    assert.deepEqual(fitBullets("📺 Dec 21 rundown:", ["Fed hikes", long, "Oil slips"]), { kept: ["Fed hikes", "Oil slips"], dropped: [long] })
+  })
+
+  it("drops a bullet that fits alone but not under the header", () => {
+    const edge = "好".repeat(138)
+    assert.deepEqual(fitBullets("📺 12月21日节目要点", [edge]).dropped, [edge])
   })
 
   it("fails rather than cut a bullet that can't fit in a post", () => {
