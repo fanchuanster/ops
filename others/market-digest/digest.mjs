@@ -43,8 +43,8 @@ export function channelVideos(channel, entries) {
   })
 }
 
-export function pickVideo(entries, posted, now = new Date()) {
-  const [latest] = [...entries].sort((a, b) => b.published.localeCompare(a.published))
+export function pickVideo(entries, posted, now = new Date(), stillLive = new Set()) {
+  const [latest] = entries.filter((entry) => !stillLive.has(entry.id)).sort((a, b) => b.published.localeCompare(a.published))
   if (!latest) return { skip: "the feed has no episodes" }
   const entry = posted[latest.key]
   if (entry?.skipped) return { skip: `latest video ${latest.id} was skipped: ${entry.skipped}` }
@@ -105,7 +105,7 @@ ${transcript}`
 }
 
 const MARKER = /^\s*(?:[•\-*]\s*|\d+(?:[.)]\s+|、\s*))*/
-const ATTRIBUTION = /^(?:主持人|节目|小翠|章天亮)(?:认为|称|表示|指出|说)?[，,:：\s]*|^(?:the )?host(?: says| thinks| argues| believes| notes)?(?: that)?[:,\s]*/i
+const ATTRIBUTION = /^(?:主持人|节目|小翠|章天亮)(?:认为|称|表示|指出|说)?[，,:：\s]*|^(?:the )?host\b(?: says| thinks| argues| believes| notes)?(?: that)?[:,\s]*/i
 
 const OFF_LIMITS = /习近平|習近平|习主席|習主席|总书记|總書記|中共|共产党|共產黨|包子|小熊维尼|小熊維尼|\bXi\b(?!['’]an)|Jinping|\bCCP\b|Communist Party|Winnie/i
 

@@ -173,7 +173,7 @@ def report_status(page: Page) -> None:
         for entry in wellness_requests(page, tab):
             found = True
             lines = [line for line in entry.splitlines() if line.strip()]
-            logger.info("[%s] %s | %s | %s", tab, lines[0].rstrip(":"), lines[3], lines[4])
+            logger.info("[%s] %s", tab, " | ".join([lines[0].rstrip(":"), *lines[3:5]]))
     if not found:
         logger.info("no wellness claim found in your open or closed requests")
 

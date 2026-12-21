@@ -1,6 +1,6 @@
 r"""File and review SMAX service requests from the command line.
 
-    python tools/smax.py legacy-email --account albert.van-trikt --email albert.van-trikt@microfocus.com
+    python tools/smax.py legacy-email --account jane.doe --email jane.doe@microfocus.com
     python tools/smax.py legacy-email --account a.b --email a.b@microfocus.com --draft
     python tools/smax.py list --state open
 
@@ -213,12 +213,16 @@ def list_requests(page, url, state):
     return found
 
 
-def submit(page, url, ticket):
+def open_request_numbers(page, url, title):
+    return {number for number, found, _state, _kind in list_requests(page, url, "open") if found == title}
+
+
+def submit(page, url, ticket, earlier):
     page.get_by_role("button", name="Submit", exact=True).click()
     page.wait_for_timeout(15_000)
-    for number, title, _state, _kind in list_requests(page, url, "open"):
-        if title == ticket["title"]:
-            return number
+    new = open_request_numbers(page, url, ticket["title"]) - earlier
+    if new:
+        return ", ".join(sorted(new))
     raise SmaxError("submitted, but no open request with that title was found; check the portal")
 
 
@@ -247,6 +251,7 @@ def legacy_email_ticket(args):
 
 def run_legacy_email(page, url, args):
     ticket = legacy_email_ticket(args)
+    earlier = set() if args.draft else open_request_numbers(page, url, ticket["title"])
     open_offering(page, url)
     fill_form(page, ticket)
     missing = unfilled_required(page)
@@ -258,7 +263,7 @@ def run_legacy_email(page, url, args):
     if args.draft:
         log.info("Draft only; nothing submitted. Screenshot: %s. Re-run without --draft to file it.", DRAFT_SHOT)
         return
-    log.info("Submitted as request %s", submit(page, url, ticket))
+    log.info("Submitted as request %s", submit(page, url, ticket, earlier))
 
 
 def run_list(page, url, args):

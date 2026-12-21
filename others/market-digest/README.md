@@ -88,6 +88,12 @@ only, or both will post the same show.
   Chinese politics, which the rules leave out. If fewer than 2 bullets survive,
   the episode is marked skipped in the state file. Otherwise every 10-minute run
   would summarize it again, each time with another Claude call.
+- **A scheduled stream doesn't hide last night's episode.** The feed can list the
+  next stream before it starts. A video that yt-dlp reports as live or upcoming is
+  passed over for the newest finished one before it.
+- **A lost reply doesn't stall a thread.** If X took a post but its reply never
+  arrived, the retry gets "duplicate content". The job counts that post as done
+  with no id, and posts the rest of the thread under the post before it.
 - **The RSS feed is flaky.** It answers 503 now and then, so it is retried 5
   times with backoff. A failure goes to the log, and to a macOS notification that on mini2 nobody
   sees, so check `logs/run.log` there.

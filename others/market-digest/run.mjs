@@ -24,6 +24,8 @@ function saveState(state) {
 }
 
 const FEED_ATTEMPTS = 3
+const STILL_LIVE_VIDEO = Symbol("still live")
+const DUPLICATE = /duplicate/i
 const STILL_LIVE = /is live|live event|premiere|upcoming|not yet available|will begin/i
 
 async function fromLiveTab(channel) {
@@ -55,7 +57,8 @@ async function transcript(videoId) {
         if (STILL_LIVE.test(`${error.stderr ?? ""} ${error.message}`)) return false
         throw error
       })
-    const file = fetched && readdirSync(dir).find((f) => f.endsWith(".vtt"))
+    if (!fetched) return STILL_LIVE_VIDEO
+    const file = readdirSync(dir).find((f) => f.endsWith(".vtt"))
     return file ? vttText(readFileSync(join(dir, file), "utf8")) : null
   } finally {
     rmSync(dir, { recursive: true, force: true })
@@ -76,22 +79,39 @@ async function post(text, replyTo) {
     const file = join(dir, "post.txt")
     writeFileSync(file, text)
     const args = [X_CLI, "post", "--text-file", file, ...(replyTo ? ["--reply-to", replyTo] : [])]
-    const { stdout } = await run("node", args, { timeout: 120000 })
-    return JSON.parse(stdout)
+    const stdout = await run("node", args, { timeout: 120000 }).then((r) => r.stdout, (error) => {
+      if (DUPLICATE.test(`${error.stderr ?? ""} ${error.message}`)) return null
+      throw error
+    })
+    return stdout && JSON.parse(stdout)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
 }
 
 async function digest(channel, state, dryRun) {
-  const { video, skip } = pickVideo(channelVideos(channel, await latestVideos(channel)), dryRun ? {} : state)
-  if (skip) return log(`${channel.name}: nothing to do: ${skip}`)
-  log(`${channel.name}: video ${video.id}: ${video.title}`)
+  const videos = channelVideos(channel, await latestVideos(channel))
+  const stillLive = new Set()
+  for (;;) {
+    const { video, skip } = pickVideo(videos, dryRun ? {} : state, new Date(), stillLive)
+    if (skip) return log(`${channel.name}: nothing to do: ${skip}`)
+    const outcome = await digestVideo(channel, video, state, dryRun)
+    if (outcome !== STILL_LIVE_VIDEO) return
+    log(`${channel.name}: video ${video.id} is live or upcoming; trying the one before it`)
+    stillLive.add(video.id)
+  }
+}
 
+async function digestVideo(channel, video, state, dryRun) {
+  log(`${channel.name}: video ${video.id}: ${video.title}`)
+  const langs = ["en", "zh"].filter((lang) => !threadDone(dryRun ? {} : state[video.key], lang))
   const done = dryRun ? {} : (state[video.key] ??= {})
-  const langs = ["en", "zh"].filter((lang) => !threadDone(done, lang))
   if (langs.some((lang) => !done[lang]?.posts)) {
     const text = await transcript(video.id)
+    if (text === STILL_LIVE_VIDEO) {
+      if (!dryRun && !Object.keys(done).length) delete state[video.key]
+      return STILL_LIVE_VIDEO
+    }
     if (!text) return log(`${channel.name}: not ready: video ${video.id} has no Chinese subtitles yet; the next check is in 10 minutes`)
     const bullets = parseBullets(await summarize(channel, video, text))
     const tooFew = tooFewBullets(bullets)
@@ -108,10 +128,11 @@ async function digest(channel, state, dryRun) {
   for (const lang of langs) {
     const thread = done[lang]
     while (thread.ids.length < thread.posts.length) {
-      const { id, url } = await post(thread.posts[thread.ids.length], thread.ids.at(-1))
-      thread.ids.push(id)
+      const posted = await post(thread.posts[thread.ids.length], thread.ids.findLast(Boolean))
+      thread.ids.push(posted?.id ?? null)
       saveState(state)
-      log(`${channel.name}: posted ${lang} ${thread.ids.length}/${thread.posts.length}: ${url}`)
+      const where = posted ? posted.url : "already on X, its id lost with an earlier reply; the rest goes under the post before it"
+      log(`${channel.name}: posted ${lang} ${thread.ids.length}/${thread.posts.length}: ${where}`)
     }
   }
 }

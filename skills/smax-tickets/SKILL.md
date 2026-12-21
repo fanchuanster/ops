@@ -25,7 +25,7 @@ Some Infra.mms AD accounts still carry a legacy `@microfocus.com` email, so
 invitations sent by OpenText email fail. File it directly:
 
 ```powershell
-python tools\smax.py legacy-email --account albert.van-trikt --email albert.van-trikt@microfocus.com
+python tools\smax.py legacy-email --account jane.doe --email jane.doe@microfocus.com
 ```
 
 Repeat `--account` and `--email` once per affected user (same order). It

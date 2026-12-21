@@ -57,6 +57,11 @@ describe("picking the video", () => {
     assert.match(pickVideo(entries, {}, at("2026-12-16T16:00:00Z")).skip, /no new video yet/)
   })
 
+  it("passes over a stream still live or upcoming to the finished one before it", () => {
+    const upcoming = [{ id: "next", key: "next", title: "", published: "2026-12-14T20:00:00Z" }, ...entries]
+    assert.equal(pickVideo(upcoming, {}, at("2026-12-14T21:00:00Z"), new Set(["next"])).video.id, "new1")
+  })
+
   it("never retries a video whose summary was skipped", () => {
     assert.match(pickVideo(entries, { new1: { skipped: "too few" } }, at("2026-12-14T16:00:00Z")).skip, /was skipped/)
   })
@@ -123,6 +128,11 @@ describe("posts", () => {
   it("keeps a number that starts a bullet", () => {
     const out = '{"en": ["1. 3.5% inflation sticks", "2023 lithium auctions soar"], "zh": ["1、2023年8月锂矿拍卖", "40万元一吨"]}'
     assert.deepEqual(parseBullets(out), { en: ["3.5% inflation sticks", "2023 lithium auctions soar"], zh: ["2023年8月锂矿拍卖", "40万元一吨"] })
+  })
+
+  it("keeps a bullet that starts with a word like Hostile", () => {
+    const out = '{"en": ["Hostile takeover bid lifts shares", "Hostage talks stall oil"], "zh": ["一", "二"]}'
+    assert.deepEqual(parseBullets(out).en, ["Hostile takeover bid lifts shares", "Hostage talks stall oil"])
   })
 
   it("never credits the host", () => {

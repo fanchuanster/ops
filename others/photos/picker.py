@@ -15,6 +15,7 @@ SCOPES = ["https://www.googleapis.com/auth/photospicker.mediaitems.readonly", "o
 API = "https://photospicker.googleapis.com/v1"
 STATE = SECRETS / "picker_session.json"
 TIMEOUT = 60
+DOWNLOADED_IDS = ".picker_downloaded_ids"
 DEFAULT_POLL_SECONDS = 5.0
 DEFAULT_PICK_SECONDS = 1800.0
 logger = logging.getLogger("photos.picker")
@@ -130,14 +131,18 @@ def fetch(out: pathlib.Path) -> None:
     out.mkdir(parents=True, exist_ok=True)
     wait_for_pick(sid)
     items = ready_items(sid)
-    taken: set[str] = set()
+    record = out / DOWNLOADED_IDS
+    downloaded = set(record.read_text().split()) if record.exists() else set()
+    taken = {path.name for path in out.iterdir()}
     for item in items:
+        if item["id"] in downloaded:
+            continue
         name = unique_name(item["mediaFile"]["filename"], item["id"], taken)
         taken.add(name)
-        if (out / name).exists():
-            continue
         download(item, out / name)
         logger.info("%s %s %s", out / name, item["type"], item.get("createTime"))
+        with record.open("a") as fh:
+            fh.write(item["id"] + "\n")
     r = requests.delete(f"{API}/sessions/{sid}", headers=hdr(), timeout=TIMEOUT)
     r.raise_for_status()
     STATE.unlink(missing_ok=True)
