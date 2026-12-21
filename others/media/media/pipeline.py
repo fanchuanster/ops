@@ -525,7 +525,7 @@ def join_graph(lengths: list[float], overlaps: list[float]) -> str:
         last = index == len(overlaps)
         joined_video, joined_audio = ("[v]", "[a]") if last else (f"[v{index}]", f"[a{index}]")
         if overlap:
-            lines.append(f"{video}[{index}:v]xfade=transition=fade:duration={overlap:g}:offset={round(end - overlap, 3):g}{joined_video}")
+            lines.append(f"{video}[{index}:v]xfade=transition=fade:duration={overlap:g}:offset={round(end - overlap, 3):g},format=yuv420p{joined_video}")
             lines.append(f"{audio}[{index}:a]acrossfade=d={overlap:g}:c1=qsin:c2=qsin{joined_audio}")
         else:
             lines.append(f"{video}{audio}[{index}:v][{index}:a]concat=n=2:v=1:a=1{joined_video}{joined_audio}")

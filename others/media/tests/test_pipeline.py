@@ -624,9 +624,9 @@ def test_beats_are_counted_from_where_the_crossfade_starts_the_next_clip():
     assert fitted == [[(0.0, 4.0, 1.0)], [(0.0, 2.5, 1.0)]]
 
 
-def test_clips_dissolve_into_each_other_and_a_cut_without_room_is_joined_hard():
+def test_clips_dissolve_into_each_other_in_yuv420p_and_a_cut_without_room_is_joined_hard():
     assert join_graph([4.0, 3.0, 5.0], [0.5, 0.0]) == (
-        "[0:v][1:v]xfade=transition=fade:duration=0.5:offset=3.5[v1];"
+        "[0:v][1:v]xfade=transition=fade:duration=0.5:offset=3.5,format=yuv420p[v1];"
         "[0:a][1:a]acrossfade=d=0.5:c1=qsin:c2=qsin[a1];"
         "[v1][a1][2:v][2:a]concat=n=2:v=1:a=1[v][a]"
     )
