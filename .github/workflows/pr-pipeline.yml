@@ -259,3 +259,4 @@ jobs:
           title=$(gh pr view "$PR" --repo "$REPO" --json title -q .title)
           gh pr view "$PR" --repo "$REPO" --json body -q .body > body.md
           gh pr merge "$PR" --repo "$REPO" --merge --match-head-commit "$SHA" --subject "Merge $REF: $title (#$PR)" --body-file body.md
+          [ "$REF" = main ] || gh api -X DELETE "repos/$REPO/git/refs/heads/$REF"
