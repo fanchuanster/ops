@@ -75,8 +75,9 @@ only, or both will post the same show.
   both languages would halve the room in every post.
 - **Every point, as a thread.** One 280 post holds about 4 bullets, and a show
   makes far more points. The code packs the bullets in order into as many posts
-  as they need and posts each under the one before. A bullet that can't fit in a
-  post on its own fails the run rather than being cut off.
+  as they need and posts each under the one before. A bullet too long to fit in
+  one post under the header is dropped and logged, never cut off. Failing the run
+  instead would summarize again every 10 minutes and post nothing.
 - **A thread survives a failure halfway.** The composed posts are saved before
   the first goes out, and each id as it is posted. The next run finishes the
   same thread instead of summarizing again and starting a second one.

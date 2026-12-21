@@ -134,6 +134,11 @@ export function tooFewBullets(bullets) {
   return short ? `fewer than ${MIN_BULLETS} ${short} bullets survived the rules` : null
 }
 
+export function fitBullets(header, bullets, limit = TEXT_LIMIT) {
+  const fits = (b) => xLength(`${header}\n• ${b}`) <= limit
+  return { kept: bullets.filter(fits), dropped: bullets.filter((b) => !fits(b)) }
+}
+
 export function composeThread(header, bullets, limit = TEXT_LIMIT) {
   const posts = [[header]]
   for (const line of bullets.map((b) => `• ${b}`)) {
