@@ -1,4 +1,8 @@
-from media.textcard import block_height, missing_glyphs
+import pytest
+
+from media.textcard import FONT, block_height, missing_glyphs
+
+pytestmark = pytest.mark.skipif(not FONT.exists(), reason=f"font {FONT} is not installed")
 
 
 def test_simplified_traditional_latin_and_digits_all_have_glyphs():

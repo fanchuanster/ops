@@ -157,11 +157,13 @@ effect in `Reader`, and `window.location.assign` in `UploadForm`.
 ## 2.4 Working in this repo
 
 - **Branches.** `main` is default, `wen_dev` is the working branch.
-  Single maintainer, no review gate: merge `wen_dev` into `main`
-  locally, push, then `bash .reset.sh`, which recreates `wen_dev` off
-  the fresh `main` — never delete it as part of the merge. Keep real
-  merge commits with a message describing the diff.
-- **After a push, say what was pushed and stop.** No PR reminders.
+  Every change reaches `main` through a pull request from `wen_dev`,
+  never a local merge. `.github/workflows/pr-pipeline.yml`, the same
+  pipeline as kj, tax and uberx, reviews each push, fixes what it can,
+  runs the checks and merges. It stops with a `needs-human` label when a
+  finding needs the owner. Unlike theirs, its merge leaves `wen_dev` in
+  place. After the merge, `bash .reset.sh` recreates `wen_dev` off the
+  fresh `main`.
 - **Nothing enters Cloudflare except through Terraform.** `infra/` is
   the record; a hand-made resource is in no state file and no diff. Use
   the CLI and dashboard to read.

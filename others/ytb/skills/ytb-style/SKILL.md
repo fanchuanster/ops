@@ -79,6 +79,35 @@ fall on sky, grass, wall or another empty area.
 `start` and `end` are seconds in the finished video. `size` is optional (a
 fraction of the short side, default 0.065). Each text fades in and out.
 
+### Picture-in-picture, keyframes, masks, cutouts
+
+`edit.json` also takes `overlays` (画中画), `camera` and `keys` (关键帧), `masks`
+(蒙版), and `cutout` / `behind` (抠像). The fields and an example are in
+`~/ws/ops/others/media/README.md`, section Layers. Use one only when it helps
+the viewer see or laugh; most videos need none or one, and a nature video
+at most a camera push.
+
+- **Camera punch-in:** the subject is small in the frame, or a reaction is the
+  joke. Zoom up to about 2×, as more goes soft. 0.3–0.5 s for a punch, 2 s or more
+  for a slow push. End it at a cut between clips with `"ease": "cut"`.
+- **Picture-in-picture:** a second angle, a close-up, a reaction. Put it on empty
+  background, as for texts, with a `border` so it reads as separate.
+- **Masks:** `blur` number plates, house numbers, strangers' faces and personal
+  details on screen. This one is not a matter of taste: do it whenever they are
+  readable, and key the mask to follow them. `dim` or `grey` with `outside` points at
+  the subject in a busy frame.
+- **Text behind the subject:** the strongest hook for an opening. Use a big `size`
+  (0.15–0.2) and let the subject cover part of a character, never a whole one.
+- **Pop-in text:** `"keys"` with `scale` 0.3 → 1.15 → 1 over about 0.4 s, on a
+  punchline only.
+- Find the `subject` box by looking at a frame. Make it about twice the
+  subject's size, and give a new one after each cut.
+- Use only the owner's own footage and pictures, or ones free to use, in
+  `~/Movies/Youtube/overlays/`.
+- **Look at several frames across each one** after rendering, not only the
+  middle: cutouts can lose a part for a moment, and a blur must cover its target
+  on every frame.
+
 ## 3. Music from the Audio Library, matched to the content
 
 - **Where tracks come from.** The owner stars tracks in the YouTube Audio
@@ -200,6 +229,18 @@ sound, so:
      mood tags, and say so. When the owner sends a Short whose sound they like,
      read its sound credit from the page and add a row to that file. Stop before the final upload tap: show the owner
      the screen and the chosen sound, and tap upload only after they say yes.
+   - **If Mirroring times out connecting** ("Connecting to iPhone" then
+     "Timed Out", every retry), the Mac's Continuity daemon is stuck:
+     `killall rapportd sharingd` (they respawn at once), then **Connect**
+     again. Found 2026-12-21: quitting Mirroring, toggling the phone's
+     Bluetooth and re-locking it didn't help; this did, with no phone
+     restart. The phone must still be locked, and "ended due to iPhone use"
+     means it was unlocked.
+   - **Mirroring gotchas:** background typing and drags don't reach the
+     phone (a drag is a long-press and opens home-screen edit mode), so
+     take full-screen control to type a search. The Short camera remembers
+     its length: set it to **60s** before picking the video, or the trim
+     screen cuts it to 15 s. Replace any sound left from a previous Short.
    - **Without it,** the owner does those taps on the phone. The title
      doesn't matter.
 4. `ytb adopt <slug>` (a dry run) shows which upload it will update, by

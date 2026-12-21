@@ -2,7 +2,7 @@ import hashlib
 import json
 import math
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
 from datetime import datetime
 
@@ -53,6 +53,8 @@ TEXT_READABLE = 1.0
 TEMPO_RANGE = (40, 240)
 BITRATE_BY_SHORT_SIDE = ((2160, "45M"), (1440, "24M"), (1080, "12M"), (720, "7500k"))
 LOWEST_BITRATE = "5M"
+TRANSITION_SECONDS = 0.5
+TRANSITION_ROOM = 3
 
 
 @dataclass(frozen=True)
@@ -82,6 +84,7 @@ class Plan:
     pace: bool = True
     prefer_short: bool = True
     stabilize: bool = False
+    transition: float = 0.0
 
     def as_json(self) -> dict:
         return asdict(self)
@@ -188,6 +191,7 @@ def make_plan(name: str, clips: list[Clip], coverage: float) -> Plan:
         bitrate=video_bitrate(width, height),
         clips=clips,
         stabilize=stabilized_by_default(classify(clips, coverage)),
+        transition=TRANSITION_SECONDS,
     )
 
 
@@ -311,13 +315,15 @@ def cut_range(segment: Segment, following: Segment | None, duration: float, talk
 
 
 def fit_to_beats(
-    clips: list[list[Segment]], durations: list[float], beats: list[float], talk: bool, fps: int, keep_until: list[float] | None = None,
+    clips: list[list[Segment]], durations: list[float], beats: list[float], talk: bool, fps: int,
+    keep_until: list[float] | None = None, overlaps: Sequence[float] = (),
 ) -> list[list[Segment]]:
     if not beats:
         return clips
     fitted = []
     out = 0.0
-    for segments, duration, kept in zip(clips, durations, keep_until or [0.0] * len(clips)):
+    for clip, (segments, duration, kept) in enumerate(zip(clips, durations, keep_until or [0.0] * len(clips))):
+        out -= overlap_before(clip, overlaps)
         working = list(segments)
         for index, segment in enumerate(working):
             start, end, speed = segment
@@ -337,14 +343,32 @@ def timeline_length(segments: list[Segment], fps: int) -> float:
     return sum(rendered_length(segment, fps) for segment in segments)
 
 
-def matches_timeline(clips: list[list[Segment]], length: float, fps: int) -> bool:
-    return abs(sum(timeline_length(segments, fps) for segments in clips) - length) <= BEAT_LENGTH_TOLERANCE
+def transitions(lengths: list[float], seconds: float, fps: int) -> list[float]:
+    overlap = round(seconds * fps) / fps
+    return [overlap if overlap > 0 and min(first, second) >= TRANSITION_ROOM * overlap else 0.0 for first, second in zip(lengths, lengths[1:])]
 
 
-def source_at(time: float, clips: list[list[Segment]], fps: int) -> tuple[int, float]:
-    out = 0.0
-    last = (0, 0.0)
+def overlap_before(clip: int, overlaps: Sequence[float]) -> float:
+    return overlaps[clip - 1] if clip and overlaps else 0.0
+
+
+def clip_spans(clips: list[list[Segment]], fps: int, overlaps: Sequence[float] = ()) -> list[tuple[float, float]]:
+    spans = []
+    end = 0.0
     for clip, segments in enumerate(clips):
+        start = end - overlap_before(clip, overlaps)
+        end = start + timeline_length(segments, fps)
+        spans.append((start, end))
+    return spans
+
+
+def matches_timeline(clips: list[list[Segment]], length: float, fps: int, overlaps: Sequence[float] = ()) -> bool:
+    return abs(clip_spans(clips, fps, overlaps)[-1][1] - length) <= BEAT_LENGTH_TOLERANCE
+
+
+def source_at(time: float, clips: list[list[Segment]], fps: int, overlaps: Sequence[float] = ()) -> tuple[int, float]:
+    last = (0, 0.0)
+    for clip, (segments, (out, _)) in enumerate(zip(clips, clip_spans(clips, fps, overlaps))):
         for segment in segments:
             start, end, speed = segment
             length = rendered_length(segment, fps)
@@ -355,8 +379,8 @@ def source_at(time: float, clips: list[list[Segment]], fps: int) -> tuple[int, f
     return last
 
 
-def output_at(clip: int, source: float, clips: list[list[Segment]], fps: int) -> float:
-    out = sum(timeline_length(segments, fps) for segments in clips[:clip])
+def output_at(clip: int, source: float, clips: list[list[Segment]], fps: int, overlaps: Sequence[float] = ()) -> float:
+    out = clip_spans(clips, fps, overlaps)[clip][0]
     for segment in clips[clip]:
         start, end, speed = segment
         if source <= start:
@@ -367,22 +391,21 @@ def output_at(clip: int, source: float, clips: list[list[Segment]], fps: int) ->
     return out
 
 
-def remap(time: float, before: list[list[Segment]], after: list[list[Segment]], fps: int) -> float:
+def remap(time: float, before: list[list[Segment]], after: list[list[Segment]], fps: int, overlaps: Sequence[float] = ()) -> float:
     if before == after:
         return time
-    return round(output_at(*source_at(time, before, fps), after, fps), 3)
+    return round(output_at(*source_at(time, before, fps, overlaps), after, fps, overlaps), 3)
 
 
-def footage_to_keep(clips: list[list[Segment]], texts: list[dict], spoken: list[tuple[float, float, str]], fps: int) -> list[float]:
+def footage_to_keep(
+    clips: list[list[Segment]], texts: list[dict], spoken: list[tuple[float, float, str]], fps: int, overlaps: Sequence[float] = (),
+) -> list[float]:
     kept = [0.0] * len(clips)
     moments = [text["start"] + min(TEXT_READABLE, text["end"] - text["start"]) for text in texts]
-    out = 0.0
-    for segments in clips:
-        clip_end = out + timeline_length(segments, fps)
-        moments += [min(end, clip_end - TIME_ROUNDING) for start, end, text in spoken if text.strip() and start < clip_end and end > out]
-        out = clip_end
+    for clip_start, clip_end in clip_spans(clips, fps, overlaps):
+        moments += [min(end, clip_end - TIME_ROUNDING) for start, end, text in spoken if text.strip() and start < clip_end and end > clip_start]
     for moment in moments:
-        clip, source = source_at(moment, clips, fps)
+        clip, source = source_at(moment, clips, fps, overlaps)
         kept[clip] = max(kept[clip], source)
     return kept
 
@@ -494,6 +517,23 @@ def clip_graph(clip: Clip, plan: Plan, segments: list[tuple[float, float, float]
     return ";".join(lines)
 
 
+def join_graph(lengths: list[float], overlaps: list[float]) -> str:
+    lines = []
+    video, audio = "[0:v]", "[0:a]"
+    end = lengths[0]
+    for index, (length, overlap) in enumerate(zip(lengths[1:], overlaps), start=1):
+        last = index == len(overlaps)
+        joined_video, joined_audio = ("[v]", "[a]") if last else (f"[v{index}]", f"[a{index}]")
+        if overlap:
+            lines.append(f"{video}[{index}:v]xfade=transition=fade:duration={overlap:g}:offset={round(end - overlap, 3):g},format=yuv420p{joined_video}")
+            lines.append(f"{audio}[{index}:a]acrossfade=d={overlap:g}:c1=qsin:c2=qsin{joined_audio}")
+        else:
+            lines.append(f"{video}{audio}[{index}:v][{index}:a]concat=n=2:v=1:a=1{joined_video}{joined_audio}")
+        video, audio = joined_video, joined_audio
+        end += length - overlap
+    return ";".join(lines)
+
+
 def quiet_spans(times: list[float], levels: list[float]) -> list[tuple[float, float]]:
     if not levels:
         return []
@@ -589,21 +629,29 @@ def text_top(anchor: str | float, block_height: int, height: int, bottom_limit: 
     return max(0, min(top, height - block_height))
 
 
-def render_graph(texts: list[dict], music: dict | None, duration: float, speechy: bool, original_volume: float) -> str:
+def text_lines(texts: list[dict], first_input: int, video: str, name: str = "", fps: int = STANDARD_FPS[2]) -> tuple[list[str], str]:
     lines = []
-    video = "[0:v]"
-    for index, text in enumerate(texts, start=1):
+    for index, text in enumerate(texts, start=first_input):
         start, end = text["start"], text["end"]
         fade_out = max(start, end - TEXT_FADE)
-        lines.append(f"[{index}:v]format=rgba,fade=t=in:st={start}:d={TEXT_FADE}:alpha=1,fade=t=out:st={fade_out}:d={TEXT_FADE}:alpha=1[t{index}]")
-        lines.append(f"{video}[t{index}]overlay=0:0:enable='between(t,{start},{end})'[v{index}]")
-        video = f"[v{index}]"
+        moved = f"fps={fps},{text['motion']}," if text.get("motion") else ""
+        lines.append(f"[{index}:v]format=rgba,{moved and 'format=yuva444p,'}{moved}fade=t=in:st={start}:d={TEXT_FADE}:alpha=1,fade=t=out:st={fade_out}:d={TEXT_FADE}:alpha=1[{name}t{index}]")
+        lines.append(f"{video}[{name}t{index}]overlay=0:0:enable='between(t,{start},{end})'[{name}v{index}]")
+        video = f"[{name}v{index}]"
+    return lines, video
+
+
+def render_graph(
+    texts: list[dict], music: dict | None, duration: float, speechy: bool, original_volume: float,
+    video: str = "[0:v]", audio: str = "[0:a]", first_input: int = 1, fps: int = STANDARD_FPS[2],
+) -> str:
+    lines, video = text_lines(texts, first_input, video, fps=fps)
     lines.append(f"{video}format=yuv420p[v]")
     if music is None:
-        lines.append(f"[0:a]{FINAL_LOUDNESS},volume={original_volume:g}[a]")
+        lines.append(f"{audio}{FINAL_LOUDNESS},volume={original_volume:g}[a]")
         return ";".join(lines)
-    lines.append(f"[0:a]volume={original_volume:g}[orig]")
-    music_input = len(texts) + 1
+    lines.append(f"{audio}volume={original_volume:g}[orig]")
+    music_input = len(texts) + first_input
     fade_out = max(0.0, duration - MUSIC_FADE_OUT)
     lines.append(
         f"[{music_input}:a]atrim=start={music.get('start', 0)},asetpts=PTS-STARTPTS,atrim=duration={duration},"

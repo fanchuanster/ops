@@ -1,8 +1,10 @@
 import argparse
 import json
 import logging
+import os
 import pathlib
 import time
+from datetime import datetime
 
 import requests
 from google.auth.transport.requests import Request
@@ -15,6 +17,8 @@ SCOPES = ["https://www.googleapis.com/auth/photospicker.mediaitems.readonly", "o
 API = "https://photospicker.googleapis.com/v1"
 STATE = SECRETS / "picker_session.json"
 TIMEOUT = 60
+DOWNLOAD_TIMEOUT = (TIMEOUT, 900)
+DOWNLOADED_IDS = ".picker_downloaded_ids"
 DEFAULT_POLL_SECONDS = 5.0
 DEFAULT_PICK_SECONDS = 1800.0
 logger = logging.getLogger("photos.picker")
@@ -100,10 +104,36 @@ def picked_items(sid: str) -> list[dict]:
 def download(item: dict, dest: pathlib.Path) -> None:
     f = item["mediaFile"]
     suffix = "=dv" if item["type"] == "VIDEO" else "=d"
-    with requests.get(f["baseUrl"] + suffix, headers=hdr(), stream=True, timeout=TIMEOUT) as r:
+    partial = dest.with_name(dest.name + ".part")
+    with requests.get(f["baseUrl"] + suffix, headers=hdr(), stream=True, timeout=DOWNLOAD_TIMEOUT) as r:
         r.raise_for_status()
-        with open(dest, "wb") as fh:
+        with open(partial, "wb") as fh:
             fh.writelines(r.iter_content(1 << 20))
+    partial.replace(dest)
+
+
+def stamp_capture_time(path: pathlib.Path, created: str | None) -> None:
+    if not created:
+        return
+    seconds = datetime.fromisoformat(created.replace("Z", "+00:00")).timestamp()
+    os.utime(path, (seconds, seconds))
+
+
+def is_processing(item: dict) -> bool:
+    video = item["mediaFile"].get("mediaFileMetadata", {}).get("videoMetadata", {})
+    return video.get("processingStatus") == "PROCESSING"
+
+
+def ready_items(sid: str) -> list[dict]:
+    deadline = time.monotonic() + DEFAULT_PICK_SECONDS
+    items = picked_items(sid)
+    while any(is_processing(item) for item in items):
+        if time.monotonic() > deadline:
+            raise PickerError("picked videos are still processing in Google Photos; run `fetch` again later")
+        logger.info("waiting for %d video(s) to finish processing", sum(map(is_processing, items)))
+        time.sleep(30)
+        items = picked_items(sid)
+    return items
 
 
 def fetch(out: pathlib.Path) -> None:
@@ -112,13 +142,20 @@ def fetch(out: pathlib.Path) -> None:
     sid = json.loads(STATE.read_text())["id"]
     out.mkdir(parents=True, exist_ok=True)
     wait_for_pick(sid)
-    items = picked_items(sid)
-    taken: set[str] = set()
+    items = ready_items(sid)
+    record = out / DOWNLOADED_IDS
+    downloaded = set(record.read_text().split()) if record.exists() else set()
+    taken = {path.name for path in out.iterdir()}
     for item in items:
+        if item["id"] in downloaded:
+            continue
         name = unique_name(item["mediaFile"]["filename"], item["id"], taken)
         taken.add(name)
         download(item, out / name)
+        stamp_capture_time(out / name, item.get("createTime"))
         logger.info("%s %s %s", out / name, item["type"], item.get("createTime"))
+        with record.open("a") as fh:
+            fh.write(item["id"] + "\n")
     r = requests.delete(f"{API}/sessions/{sid}", headers=hdr(), timeout=TIMEOUT)
     r.raise_for_status()
     STATE.unlink(missing_ok=True)

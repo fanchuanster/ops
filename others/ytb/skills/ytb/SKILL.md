@@ -41,7 +41,7 @@ described in `others/ytb/README.md` under "Pipeline".
    script under `~/Movies/Youtube/work/<slug>/` and run it with
    `ytb box python3 <path>`. Delete it when done.
 2. Finish each video by the owner's style rules in the `ytb-style` skill: still
-   time, on-screen text and music in `edit.json`, then `ytb render <slug>`.
+   time, on-screen text, layers (画中画, 关键帧, 蒙版, 抠像) and music in `edit.json`, then `ytb render <slug>`.
    Then draft `meta.json` yourself. Read
    `transcript.txt` when there is one, and look at the `candidates/*.jpg`
    frames. Recordings are from the Greater Toronto Area (GTA) unless the

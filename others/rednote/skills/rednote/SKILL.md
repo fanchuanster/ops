@@ -18,6 +18,7 @@ Everything lives under `~/Movies/Rednote` (or `$REDNOTE_DIR`):
 | Folder | What is in it |
 |---|---|
 | `inbox/` | recordings the owner drops in for video notes |
+| `overlays/` | clips, pictures and stickers that `edit.json` lays over a video |
 | `work/<slug>/` | the engine's working files, including `captions.segments.json` |
 | `ready/<slug>/` | a finished note: `note.json` plus `video.mp4` and `thumbnail.jpg`, or `slides/01.png…` |
 | `scheduled/<slug>/` | notes the creator site has confirmed, with `at` (published or scheduled) in Toronto time |

@@ -1,11 +1,12 @@
 import json
 import logging
 import subprocess
+from collections.abc import Sequence
 from datetime import datetime, timezone
 from functools import cache
 from pathlib import Path
 
-from media.pipeline import SHAKE_DETECT, Clip, filter_path, parse_motion, parse_silences, thumbnail_filter, video_codec
+from media.pipeline import SHAKE_DETECT, Clip, filter_path, join_graph, parse_motion, parse_silences, thumbnail_filter, video_codec
 from media.profile import setting
 
 logger = logging.getLogger("media.ffmpeg")
@@ -87,7 +88,7 @@ def frame_rate(text: str) -> float:
 
 def created_at(tags: dict, path: Path) -> str:
     text = tags.get("com.apple.quicktime.creationdate") or tags.get("creation_time")
-    if text:
+    if text and not text.startswith("1970-01-01"):
         return datetime.fromisoformat(text.replace("Z", "+00:00")).astimezone().isoformat()
     return datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).astimezone().isoformat()
 
@@ -151,34 +152,49 @@ def motion(path: Path) -> list[tuple[float, float]]:
     return parse_motion(result.stdout)
 
 
-def encode_clip(clip: Clip, graph: str, bitrate: str, out: Path) -> None:
+def encode_clip(clip: Clip, graph: str, bitrate: str, out: Path, seek: Sequence[str] = (), extra: Sequence[str] = ()) -> None:
     gpu = hardware_encoder()
     device = ["-init_hw_device", "videotoolbox=vt", "-filter_hw_device", "vt"] if clip.hdr and gpu else []
     run([
-        "ffmpeg", "-y", "-v", "error", *device, "-i", clip.path,
+        "ffmpeg", "-y", "-v", "error", *device, *seek, "-i", clip.path, *extra,
         "-filter_complex", graph, "-map", "[v]", "-map", "[a]",
         *video_codec(gpu, bitrate), "-bsf:v", BT709, "-video_track_timescale", str(CLIP_TIMESCALE),
         "-c:a", "pcm_s16le", str(out),
     ])
 
 
-def join(parts: list[Path], out: Path) -> None:
-    listing = out.with_suffix(".txt")
+def join(parts: list[Path], out: Path, overlaps: list[float], bitrate: str) -> None:
     partial = out.with_name(f"{out.stem}.partial{out.suffix}")
-    listing.write_text("".join(f"file '{part}'\n" for part in parts), encoding="utf-8")
-    run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(listing), "-c", "copy", str(partial)])
-    listing.unlink()
+    if any(overlaps):
+        crossfade(parts, partial, overlaps, bitrate)
+    else:
+        concatenate(parts, partial)
     partial.rename(out)
 
 
-def render(base: Path, cards: list[Path], music: Path | None, graph: str, bitrate: str, out: Path) -> None:
-    inputs = ["-i", str(base)]
-    for card in cards:
-        inputs += ["-loop", "1", "-i", str(card)]
+def concatenate(parts: list[Path], out: Path) -> None:
+    listing = out.with_suffix(".txt")
+    listing.write_text("".join(f"file '{part}'\n" for part in parts), encoding="utf-8")
+    run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(listing), "-c", "copy", str(out)])
+    listing.unlink()
+
+
+def crossfade(parts: list[Path], out: Path, overlaps: list[float], bitrate: str) -> None:
+    graph = join_graph([duration(part) for part in parts], overlaps)
+    inputs = [argument for part in parts for argument in ("-i", str(part))]
+    run([
+        "ffmpeg", "-y", "-v", "error", *inputs, "-filter_complex", graph, "-map", "[v]", "-map", "[a]",
+        *video_codec(hardware_encoder(), bitrate), "-bsf:v", BT709, "-video_track_timescale", str(CLIP_TIMESCALE),
+        "-c:a", "pcm_s16le", str(out),
+    ])
+
+
+def render(base: Path, pictures: list[list[str]], music: Path | None, graph: str, bitrate: str, out: Path) -> None:
+    inputs = ["-i", str(base), *(argument for picture in pictures for argument in picture)]
     if music is not None:
         inputs += ["-stream_loop", "-1", "-i", str(music)]
     video = ["-map", "[v]", *video_codec(hardware_encoder(), bitrate), "-bsf:v", BT709]
-    if not cards:
+    if "[0:v]format=yuv420p[v]" in graph.split(";"):
         graph = ";".join(line for line in graph.split(";") if not line.startswith("[0:v]"))
         video = ["-map", "0:v", "-c:v", "copy"]
     run([

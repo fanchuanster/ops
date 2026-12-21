@@ -9,9 +9,9 @@ BACKGROUND_DARKEN = 0.25
 pillow_heif.register_heif_opener()
 
 
-def upright(path: str | Path) -> Image.Image:
+def upright(path: str | Path, mode: str = "RGB") -> Image.Image:
     with Image.open(path) as source:
-        return ImageOps.exif_transpose(source).convert("RGB")
+        return ImageOps.exif_transpose(source).convert(mode)
 
 
 def fill_frame(path: str | Path, size: tuple[int, int]) -> Image.Image:

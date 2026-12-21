@@ -1,0 +1,14 @@
+directory:
+  - .
+framework:
+  - github_actions
+  - secrets
+skip-path:
+  - tmp
+  - openspec
+  - node_modules
+  - .next
+skip-check:
+  - CKV_GHA_7
+compact: true
+quiet: true

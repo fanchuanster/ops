@@ -4,8 +4,10 @@ import { mkdirSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 
-const PORT = 9333
-const PROFILE = join(homedir(), ".cache", "claude-chrome-gemini")
+const ACCOUNTS = {
+  dong232026: { port: 9334, profile: join(homedir(), ".cache", "claude-chrome-gemini-dong232026") },
+  wwwdddd3434: { port: 9333, profile: join(homedir(), ".cache", "claude-chrome-gemini") },
+}
 const CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 const SPEND_URL = "https://aistudio.google.com/spend"
 const USAGE_URL = "https://aistudio.google.com/usage"
@@ -21,34 +23,42 @@ function parseDays(argv) {
   return n
 }
 
-async function devtoolsUp() {
+function parseAccounts(argv) {
+  const i = argv.indexOf("--account")
+  if (i === -1) return Object.keys(ACCOUNTS)
+  const name = argv[i + 1]
+  if (!Object.hasOwn(ACCOUNTS, name)) throw new Error(`--account must be one of: ${Object.keys(ACCOUNTS).join(", ")}`)
+  return [name]
+}
+
+async function devtoolsUp(port) {
   try {
-    const res = await fetch(`http://127.0.0.1:${PORT}/json/version`)
+    const res = await fetch(`http://127.0.0.1:${port}/json/version`)
     return res.ok
   } catch {
     return false
   }
 }
 
-async function ensureChrome() {
-  if (await devtoolsUp()) return
-  mkdirSync(PROFILE, { recursive: true })
-  spawn(CHROME, [`--user-data-dir=${PROFILE}`, `--remote-debugging-port=${PORT}`, "--no-first-run", SPEND_URL], {
+async function ensureChrome({ port, profile }) {
+  if (await devtoolsUp(port)) return
+  mkdirSync(profile, { recursive: true })
+  spawn(CHROME, [`--user-data-dir=${profile}`, `--remote-debugging-port=${port}`, "--no-first-run", SPEND_URL], {
     detached: true,
     stdio: "ignore",
   }).unref()
   for (let i = 0; i < 30; i++) {
     await sleep(500)
-    if (await devtoolsUp()) return
+    if (await devtoolsUp(port)) return
   }
   throw new Error("Chrome did not open its debugging port")
 }
 
-async function pageTarget() {
-  const targets = await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json()
+async function pageTarget(port) {
+  const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()
   const existing = targets.find((t) => t.type === "page" && t.url.includes("aistudio.google.com"))
   if (existing) return existing
-  const res = await fetch(`http://127.0.0.1:${PORT}/json/new?${encodeURIComponent(SPEND_URL)}`, { method: "PUT" })
+  const res = await fetch(`http://127.0.0.1:${port}/json/new?${encodeURIComponent(SPEND_URL)}`, { method: "PUT" })
   return res.json()
 }
 
@@ -137,8 +147,8 @@ function dailyCosts(bodies) {
   return [...costs.entries()].map(([ms, cost]) => ({ ms: Number(ms), cost })).sort((a, b) => a.ms - b.ms)
 }
 
-function dayLabel(ms) {
-  return new Date(ms).toLocaleDateString("en-CA", { timeZone: TZ, weekday: "short", month: "short", day: "2-digit" })
+function dayLabel(endMs) {
+  return new Date(endMs - 1).toLocaleDateString("en-CA", { timeZone: TZ, weekday: "short", month: "short", day: "2-digit" })
 }
 
 function pick(text, re) {
@@ -146,10 +156,9 @@ function pick(text, re) {
   return m ? m[1].trim() : null
 }
 
-async function main() {
-  const days = parseDays(process.argv.slice(2))
-  await ensureChrome()
-  const target = await pageTarget()
+async function report(name, days) {
+  await ensureChrome(ACCOUNTS[name])
+  const target = await pageTarget(ACCOUNTS[name].port)
   const cdp = connect(target.webSocketDebuggerUrl)
   await cdp.opened
   await cdp.send("Page.enable")
@@ -157,26 +166,32 @@ async function main() {
 
   const { text, bodies } = await captureSpend(cdp)
   if (text === "login") {
-    console.log("LOGIN_REQUIRED: sign in as wwwdddd3434 in the Chrome window that opened, then rerun.")
+    console.log(`LOGIN_REQUIRED: sign in as ${name} in its Chrome window, then rerun.`)
     cdp.close()
-    process.exit(3)
+    return 3
   }
-  if (!text) throw new Error("Spend page did not load within 45s")
+  if (!text) {
+    cdp.close()
+    throw new Error("Spend page did not load within 45s")
+  }
 
   const account = pick(text, /([\w.+-]+@gmail\.com)/)
+  if (account && account !== `${name}@gmail.com`) {
+    cdp.close()
+    throw new Error(`this Chrome profile is signed in as ${account}, not ${name}`)
+  }
   const total = pick(text, /Total cost\s*\n\s*([^\n]+)/)
   const period = pick(text, /Your Total Cost\s*\n\s*([^\n]+)/)
   const cap = pick(text, /((?:CA|US)?\$[\d.,]+\s*\/\s*(?:CA|US)?\$[\d.,]+)/)
   const banner = pick(text, /(Prepay credits depleted[^\n]*)/)
 
   const all = dailyCosts(bodies)
-  const cutoff = Date.now() - days * 86400000
-  const recent = all.filter((d) => d.ms >= cutoff)
+  const recent = all.slice(-days)
   const recentSum = recent.reduce((s, d) => s + d.cost, 0)
   const allSum = all.reduce((s, d) => s + d.cost, 0)
 
   await cdp.send("Page.navigate", { url: USAGE_URL })
-  const usage = (await waitForText(cdp, /Total requests\s*\n\s*[\d,]+/, 30000)) || ""
+  const usage = (await waitForText(cdp, /Total input tokens\s*\n\s*\d[\s\S]*Total output tokens\s*\n\s*\d[\s\S]*Total requests\s*\n\s*\d/, 30000)) || ""
   cdp.close()
 
   console.log(`Account: ${account ?? "unknown"}`)
@@ -192,7 +207,23 @@ async function main() {
     const outTok = pick(usage, /Total output tokens\s*\n\s*([^\n]+)/)
     console.log(`\n28-day usage: ${req} requests, ${inTok} input tokens, ${outTok} output tokens`)
   }
-  process.exit(0)
+  return 0
+}
+
+async function main() {
+  const argv = process.argv.slice(2)
+  const days = parseDays(argv)
+  const codes = []
+  for (const name of parseAccounts(argv)) {
+    console.log(`\n=== ${name} ===`)
+    codes.push(
+      await report(name, days).catch((err) => {
+        console.error(`ERROR: ${err.message}`)
+        return 1
+      })
+    )
+  }
+  process.exit(codes.find((c) => c === 1) ?? Math.max(...codes))
 }
 
 main().catch((err) => {
