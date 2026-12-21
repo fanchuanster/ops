@@ -115,7 +115,8 @@ jobs:
             After the review, sort the findings. A finding needs the owner's decision when the fix is ambiguous, trades one behaviour for another, or depends on intent the diff and CLAUDE*.md rules do not settle. Which files or areas the PR touches is never a reason by itself.
 
             Fix every other finding in the working tree, the smallest change that fixes it, following the CLAUDE*.md rules. Add or update a test beside the existing ones when the area has tests. Then commit once and push to the PR branch:
-            git add -A && git commit -m "<one line naming what was fixed>" && git push
+            git add <each file you edited> && git commit -m "<one line naming what was fixed>" && git push
+            Stage only the files you edited, never git add -A: the action restores CLAUDE.md and .claude/ from the base branch, and committing them would revert the PR's own changes to them.
             The commit message names only the fixes: no attribution, no mention of Claude, AI or review. Reply to each fixed finding's inline comment with one line saying how it was fixed.
 
             If a finding needs the owner, run exactly:
@@ -184,6 +185,7 @@ jobs:
         with:
           node-version: "24"
       - run: node --test others/x/x.test.mjs others/market-digest/digest.test.mjs
+      - run: sudo apt-get update -q && sudo apt-get install -y -q fonts-noto-cjk
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -193,6 +195,8 @@ jobs:
       - run: for dir in media ot photos rednote ytb; do (cd "others/$dir" && python -m pytest -q) || exit 1; done
         env:
           TZ: America/Toronto
+          MEDIA_FONT: /usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc
+          MEDIA_FONT_INDEX: "2"
 
   fix:
     needs: [context, review, checkov, web, scripts]
@@ -221,17 +225,19 @@ jobs:
           allowed_bots: github-actions,github-actions[bot]
           show_full_output: true
           prompt: |
-            Checks failed on PR #${{ env.PR }} in run ${{ github.run_id }}. Read the failures with:
-            gh run view ${{ github.run_id }} --repo ${{ github.repository }} --log-failed
+            Checks failed on PR #${{ env.PR }} in run ${{ github.run_id }}. This run is still in progress, so gh run view --log-failed has nothing yet; read each failed job's own log instead:
+            gh api repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/jobs --jq '.jobs[] | select(.conclusion == "failure") | .id'
+            gh api --allow-escape-sequences repos/${{ github.repository }}/actions/jobs/<id>/logs
 
             Fix the cause, following the CLAUDE*.md rules: fix the code when the test is right, the test only when it is wrong. Then commit once and push to the PR branch:
-            git add -A && git commit -m "<one line naming what was fixed>" && git push
+            git add <each file you edited> && git commit -m "<one line naming what was fixed>" && git push
+            Stage only the files you edited, never git add -A: the action restores CLAUDE.md and .claude/ from the base branch, and committing them would revert the PR's own changes to them.
             The commit message names only the fixes: no attribution, no mention of Claude, AI or tests failing.
 
             If the right fix needs the owner's decision, push nothing and run exactly:
             gh pr edit ${{ env.PR }} --add-label needs-human
             gh pr comment ${{ env.PR }} --body "@fanchuanster needs your decision: <one line per failing check and the open question>. Remove the needs-human label to release the hold."
-          claude_args: '--model claude-opus-5-5 --allowedTools "Read,Edit,Write,Grep,Glob,Bash(gh run view:*),Bash(gh pr edit:*),Bash(gh pr comment:*),Bash(gh pr view:*),Bash(git add:*),Bash(git commit:*),Bash(git push:*),Bash(git diff:*),Bash(git status:*),Bash(git log:*)"'
+          claude_args: '--model claude-opus-5-5 --allowedTools "Read,Edit,Write,Grep,Glob,Bash(gh run view:*),Bash(gh api:*),Bash(gh pr edit:*),Bash(gh pr comment:*),Bash(gh pr view:*),Bash(git add:*),Bash(git commit:*),Bash(git push:*),Bash(git diff:*),Bash(git status:*),Bash(git log:*)"'
       - env:
           SHA: ${{ needs.context.outputs.sha }}
           REF: ${{ needs.context.outputs.ref }}
