@@ -4,15 +4,14 @@ set -euo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUCKET="noblesee"
 
-set -a
-# shellcheck disable=SC1091
-. "$REPO/.env"
-set +a
+if [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; then
+    exec "$REPO/others/openbao/with-env.sh" "$REPO" "$REPO/tools/mirror-r2-local.sh" "$@"
+fi
 
 ACCOUNT="$(grep -E '^\s*account_id' "$REPO/infra/terraform.tfvars" | cut -d'"' -f2)"
 
 if [ -z "${CLOUDFLARE_API_TOKEN:-}" ] || [ -z "$ACCOUNT" ]; then
-    echo "Need CLOUDFLARE_API_TOKEN in .env and account_id in infra/terraform.tfvars." >&2
+    echo "Need CLOUDFLARE_API_TOKEN in OpenBao and account_id in infra/terraform.tfvars." >&2
     exit 1
 fi
 

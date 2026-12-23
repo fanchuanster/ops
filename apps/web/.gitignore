@@ -3,7 +3,7 @@
 .open-next/
 .wrangler/
 
-# Local configuration and secrets (.env.example is the committed template).
+# Local configuration and secrets (.env.template is committed).
 .dev.vars
 .env.local
 

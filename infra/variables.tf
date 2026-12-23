@@ -74,7 +74,7 @@ variable "rehearsal_hostname" {
 }
 
 variable "token_admin_api_token" {
-  description = "A user-owned token with Account API Tokens Edit, for the account tokens this configuration issues (tokens.tf). Set CLOUDFLARE_TOKEN_ADMIN_API_TOKEN in .env; infra/tf passes it here. Without it, plans read those tokens with the deployer and an apply that changes one fails."
+  description = "A user-owned token with Account API Tokens Edit, for the account tokens this configuration issues (tokens.tf). Set CLOUDFLARE_TOKEN_ADMIN_API_TOKEN in OpenBao; infra/tf passes it here. Without it, plans read those tokens with the deployer and an apply that changes one fails."
   type        = string
   default     = null
   sensitive   = true

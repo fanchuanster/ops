@@ -40,11 +40,11 @@ Development needs Node 24 and any Postgres; object storage is optional.
 docker run -d --name noblesee-dev-db -p 55432:5432 \
   -e POSTGRES_PASSWORD=dev postgres:18-alpine
 cd apps/web
-cp .env.example .env.local     # set PAYLOAD_SECRET:  openssl rand -hex 32
 npm install
-npm run migrate                # apply schema to the database DATABASE_URL names
-npm run seed                   # load the catalog
-npm run dev                    # the site, on :3000
+keyed() { ../../others/openbao/with-env.sh . "$@"; }   # or fill in .env and leave "keyed" out
+keyed npm run migrate          # apply schema to the database DATABASE_URL names
+keyed npm run seed             # load the catalog
+keyed npm run dev              # the site, on :3000
 ```
 
 Without the `R2_*` variables, storage reports itself unconfigured: the catalog
@@ -96,20 +96,14 @@ image, full source), then `app` (the slim standalone server), `scheduler`
 It joins kj's `recirc_default` network to reach Postgres at `postgres`, so the
 recirc stack must be running first.
 
-Once, on the machine you deploy from:
+The deploy reads the credentials from OpenBao and hands them to mini2's daemon,
+so no file holds them on this machine, on mini2's disk or in git. Sign in first
+if you haven't in the last 12 hours, then build on mini2 and roll the stack:
 
 ```bash
-cp apps/web/mini2/.env.example apps/web/mini2/.env   # fill it in; git-ignored
-```
-
-The compose client reads `.env` locally and hands the values to mini2's
-daemon, so the file lives here, never on mini2's disk and never in git. Then
-build on mini2 and roll the stack:
-
-```bash
-cd apps/web/mini2
-docker --context mini2 compose up -d --build
-docker --context mini2 compose logs -f app scheduler cloudflared
+others/openbao/login.sh
+others/openbao/with-env.sh apps/web/mini2 docker --context mini2 compose -f apps/web/mini2/compose.yaml up -d --build
+docker --context mini2 logs -f noblesee-app-1
 ```
 
 `up` runs `migrate` to completion before `app` starts, so a release with a new

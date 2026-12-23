@@ -9,7 +9,7 @@ application moved off Workers to mini2 (2026-12), it reaches R2 over the
 **S3 API**, the binding being a Workers-only door. That brings back the
 credential the binding had made unnecessary, so it is kept as narrow as
 it can be: one R2 API token, scoped to the one bucket, issued by
-Terraform, living only in the mini2 `.env` as `R2_ACCESS_KEY_ID` and
+Terraform, living only in OpenBao as `R2_ACCESS_KEY_ID` and
 `R2_SECRET_ACCESS_KEY` beside `R2_ENDPOINT` and `R2_BUCKET`. With those
 unset, object storage reports itself unconfigured rather than failing
 at boot. Path-style addressing is forced so the same client works

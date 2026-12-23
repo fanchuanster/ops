@@ -156,8 +156,8 @@ librosa, onnxruntime and Noto Sans CJK. It holds no outlet's API client.
 `Dockerfile` or a requirements file changes, because the tag is a hash of those
 files. No code is copied into the image. The engine is mounted read-only at
 `/engine`, which is on `PYTHONPATH`, and the calling outlet at `/app`, so an edit
-takes effect without a rebuild. When the outlet has a `.secrets/` folder, it is
-hidden behind an empty tmpfs, because editing has no use for credentials.
+takes effect without a rebuild. An outlet's `.secrets/` folder and `.env` are
+hidden behind empty stand-ins, because editing has no use for credentials.
 
 An outlet's launcher calls `box` with three variables set:
 

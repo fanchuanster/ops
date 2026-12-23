@@ -20,6 +20,7 @@ launch() {
   [ -n "$limit" ] && cpus="--cpus=$limit"
   hidden=""
   [ -d "$outlet/.secrets" ] && hidden="--mount type=tmpfs,destination=/app/.secrets"
+  [ -f "$outlet/.env" ] && hidden="$hidden -v /dev/null:/app/.env:ro"
   exec docker run --rm -i $terminal $cpus $hidden \
     --memory "${MEDIA_BOX_MEMORY:-${YTB_BOX_MEMORY:-4g}}" \
     --user "$(id -u):$(id -g)" \

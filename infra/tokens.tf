@@ -2,8 +2,8 @@
  * The two credentials infra/tf itself runs with, managed here so that
  * what Terraform may do is a reviewed diff rather than a dashboard edit.
  *
- * deployer      CLOUDFLARE_API_TOKEN in .env: the provider's token.
- * state_backend CLOUDFLARE_S3_* in .env: read and write on the state
+ * deployer      CLOUDFLARE_API_TOKEN in OpenBao: the provider's token.
+ * state_backend CLOUDFLARE_S3_* in OpenBao: read and write on the state
  *               bucket only (state.tf).
  *
  * Both are Terraform managing the credential it runs with. Changing a
@@ -11,7 +11,7 @@
  * Anything that would REPLACE one (a rename, a different account) would
  * revoke the credential mid-apply and lock Terraform out, so
  * prevent_destroy turns that into a plan error. If it ever has to
- * happen, create the successor alongside, switch .env to it, then remove
+ * happen, create the successor alongside, switch OpenBao to it, then remove
  * the old one.
  *
  * The values are in state, which is why state has a bucket of its own
@@ -22,7 +22,7 @@
  * other tokens"). So the deployer can READ tokens, which is all a plan
  * needs, and every account token here is created and changed through
  * the token_admin provider instead: a user-owned token with Account API
- * Tokens Edit, made in the dashboard, kept in .env as
+ * Tokens Edit, made in the dashboard, kept in OpenBao as
  * CLOUDFLARE_TOKEN_ADMIN_API_TOKEN. It is the bootstrap and the recovery
  * path, and is needed only for an apply that touches a token.
  */

@@ -2,7 +2,7 @@
 #
 # Terraform wrapper.
 #
-# Loads the repo's .env so CLOUDFLARE_API_TOKEN reaches the provider,
+# Reads .env.template's values from OpenBao so CLOUDFLARE_API_TOKEN reaches the provider,
 # and fails with a usable message when it is missing — the provider's
 # own error for an absent token is an unexplained authentication
 # failure, which is a poor first experience.
@@ -18,20 +18,8 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(dirname "$HERE")"
 
-if [ ! -f "$REPO/.env" ]; then
-    echo "infra/tf: $REPO/.env not found — copy .env.example and fill it in." >&2
-    exit 1
-fi
-
-# shellcheck disable=SC1091
-set -a
-. "$REPO/.env"
-set +a
-
 if [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; then
-    echo "infra/tf: CLOUDFLARE_API_TOKEN is empty in .env." >&2
-    echo "          Create a token with the scopes listed in infra/README.md." >&2
-    exit 1
+    exec "$REPO/others/openbao/with-env.sh" "$REPO" "$HERE/tf" "$@"
 fi
 
 # The S3 backend on R2 — see backend.tf, which is a partial config.
@@ -44,7 +32,7 @@ if [ -z "${CLOUDFLARE_S3_ACCESS_KEY_ID:-}" ] || [ -z "${CLOUDFLARE_S3_SECRET_ACC
     || [ -z "${CLOUDFLARE_S3_ENDPOINTS:-}" ]; then
     echo "infra/tf: R2 state backend needs CLOUDFLARE_S3_ACCESS_KEY_ID," >&2
     echo "          CLOUDFLARE_S3_SECRET_ACCESS_KEY and CLOUDFLARE_S3_ENDPOINTS" >&2
-    echo "          in .env. Create an R2 API token in the Cloudflare dashboard." >&2
+    echo "          in the environment or OpenBao (.env.template)." >&2
     exit 1
 fi
 

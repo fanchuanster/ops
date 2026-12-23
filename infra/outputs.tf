@@ -22,13 +22,13 @@ output "site_url" {
 }
 
 output "tunnel_token" {
-  description = "TUNNEL_TOKEN for apps/web/mini2/.env: what cloudflared runs the tunnel with."
+  description = "TUNNEL_TOKEN for noblesee/web in OpenBao: what cloudflared runs the tunnel with."
   value       = data.cloudflare_zero_trust_tunnel_cloudflared_token.site.token
   sensitive   = true
 }
 
 output "app_r2_env" {
-  description = "The R2_* lines for apps/web/mini2/.env. Print with: ./infra/tf output -json app_r2_env"
+  description = "The R2_* lines for noblesee/web in OpenBao. Print with: ./infra/tf output -json app_r2_env"
   sensitive   = true
   value = {
     R2_ENDPOINT          = "https://${var.account_id}.r2.cloudflarestorage.com"
@@ -39,7 +39,7 @@ output "app_r2_env" {
 }
 
 output "terraform_env" {
-  description = "The CLOUDFLARE_API_TOKEN and CLOUDFLARE_S3_* lines for the repo-root .env. Print with: ./infra/tf output -json terraform_env"
+  description = "The CLOUDFLARE_API_TOKEN and CLOUDFLARE_S3_* lines for noblesee/terraform in OpenBao. Print with: ./infra/tf output -json terraform_env"
   sensitive   = true
   value = {
     CLOUDFLARE_API_TOKEN            = cloudflare_account_token.deployer.value

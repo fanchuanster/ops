@@ -81,7 +81,7 @@ nothing.
   is enough to credit, so a missing IPN secret degrades the flow rather
   than breaking it; the callback answers 503 until the secret is set.
 - **Secrets:** `NOWPAYMENTS_API_KEY` and `NOWPAYMENTS_IPN_SECRET`, both in
-  `apps/web/mini2/.env`. The IPN secret is created in the NOWPayments
+  OpenBao (`apps/web/mini2/.env.template`). The IPN secret is created in the NOWPayments
   dashboard, and the callback URL it posts to is sent with every payment.
 - **The merchant absorbs NOWPayments' fee; the customer sends exactly
   the price.** `is_fee_paid_by_user` and `fixed_rate` were tried and

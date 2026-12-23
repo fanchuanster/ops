@@ -1,3 +1,6 @@
 #!/bin/sh
 here="$(dirname "$(realpath "$0")")"
-exec node "$here/x.mjs" "$@"
+if [ "${1:-}" = check ] || [ -n "${X_API_KEY:-}" ] || [ -f "$here/.secrets/x.env" ]; then
+  exec node "$here/x.mjs" "$@"
+fi
+exec "$here/../openbao/with-env.sh" "$here" node "$here/x.mjs" "$@"

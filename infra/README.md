@@ -9,10 +9,10 @@ Compose (`apps/web/mini2/`), not from here.
 
 ## Credentials
 
-Terraform runs with three credentials from the repo-root `.env`, and issues two
+Terraform runs with three credentials from OpenBao (`.env.template` in the repo root), and issues two
 of them itself (`tokens.tf`):
 
-| `.env` name | What it is | Made by |
+| Name | What it is | Made by |
 | --- | --- | --- |
 | `CLOUDFLARE_API_TOKEN` | `noblesee-terraform`, the deployer: everything below | Terraform |
 | `CLOUDFLARE_S3_*` | `noblesee-terraform-state`: read and write on the state bucket only | Terraform |
@@ -62,7 +62,7 @@ first, which says nothing useful about what to fix.
 <summary>Equivalent by hand</summary>
 
 ```bash
-set -a; . ./.env; set +a
+others/openbao/with-env.sh . sh   # a shell with the credentials; leave it with exit
 ACC=<account-id>; ZONE=<zone-id>
 for p in "accounts/$ACC/r2/buckets" "accounts/$ACC/cfd_tunnel" \
          "accounts/$ACC/tokens" "zones/$ZONE/rulesets" \
@@ -85,7 +85,7 @@ check first.
 
 ```bash
 cp terraform.tfvars.example terraform.tfvars   # fill in account_id, zone_id
-# CLOUDFLARE_API_TOKEN in .env, scoped as above
+# CLOUDFLARE_API_TOKEN in OpenBao, scoped as above; others/openbao/login.sh first
 
 ./tf init
 ./tf plan
@@ -93,7 +93,7 @@ cp terraform.tfvars.example terraform.tfvars   # fill in account_id, zone_id
 ```
 
 `infra/tf` is a thin wrapper around `terraform` — same subcommands and flags.
-It loads `.env` and fails with a usable message when the token is missing;
+It reads them from OpenBao and fails with a usable message when the token is missing;
 the provider's own error in that case is an unexplained authentication
 failure. Bare `terraform -chdir=infra` works too if you export the token
 yourself.
@@ -101,7 +101,7 @@ yourself.
 ### Serving from mini2
 
 books.noblesee.com is a CNAME to the tunnel (`tunnel.tf`); cloudflared on
-mini2 dials out to it. Copy the outputs into `apps/web/mini2/.env` on the
+mini2 dials out to it. Store the outputs in OpenBao under `noblesee/web` on the
 machine you deploy from:
 
 ```bash
@@ -157,7 +157,7 @@ Locking is native (`use_lockfile`), via a conditional PUT of
 
 `backend.tf` is a **partial** configuration: the endpoint embeds the Cloudflare
 account id and the keys are secrets, so `infra/tf` exports all three from the
-repo's `.env` as `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and
+values OpenBao holds as `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and
 `AWS_ENDPOINT_URL_S3`. Bare `terraform` without those will fail to initialise
 rather than quietly fall back to a local file.
 
@@ -187,7 +187,7 @@ returns a DOCX master in one call — see docs/PIPELINE.md section 8.
 
 Adobe is not provisioned as infrastructure and never appears here. It has
 no resources to create: `ADOBE_CLIENT_ID` and `ADOBE_CLIENT_SECRET` live in
-`apps/web/mini2/.env`, both issued by hand from the Adobe
+OpenBao under `general/adobe`, both issued by hand from the Adobe
 Developer Console, and there is nothing for Terraform to own.
 
 ### What was decommissioned

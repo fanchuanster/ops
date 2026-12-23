@@ -17,14 +17,8 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(dirname "$HERE")"
 
-# shellcheck disable=SC1091
-set -a
-. "$REPO/.env"
-set +a
-
 if [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; then
-    echo "CLOUDFLARE_API_TOKEN is empty in .env." >&2
-    exit 1
+    exec "$REPO/others/openbao/with-env.sh" "$REPO" "$HERE/check-token" "$@"
 fi
 
 ACCOUNT="${1:-$(grep -E '^\s*account_id' "$HERE/terraform.tfvars" 2>/dev/null | cut -d'"' -f2)}"
