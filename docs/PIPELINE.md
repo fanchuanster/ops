@@ -28,7 +28,7 @@ what makes it slow, since title, author and language alone took 13–27 s.
 The uploader waits through it on the upload screen, so it has one try
 and a 120 s timeout; a timeout leaves what the file itself gave.
 
-The key is in the app's environment (`apps/web/mini2/.env`). With it unset, correction fails with a clear
+The key is in the app's environment (from OpenBao, named in `apps/web/mini2/.env.template`). With it unset, correction fails with a clear
 message and nothing else is affected: a book still converts, it just
 gets no suggestions.
 

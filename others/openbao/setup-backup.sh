@@ -2,13 +2,10 @@
 set -eu
 
 cd "$(dirname "$0")"
+. ./lib.sh
 : "${BAO_TOKEN:?}"
 export BAO_TOKEN
 umask 077
-
-bao_run() {
-  docker --context "${DOCKER_CONTEXT_NAME:-mini2}" exec -i -e BAO_TOKEN "${BAO_CONTAINER:-openbao-openbao-1}" bao "$@"
-}
 
 env_file=${ENV_FILE:-.env}
 r2=$(${R2_ENV_COMMAND:-../../infra/tf output -json openbao_backup_env})

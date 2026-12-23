@@ -84,7 +84,7 @@ resource "cloudflare_r2_bucket_lifecycle" "artifacts" {
  *
  * R2 derives S3 credentials from an API token: the access key id is the
  * token's id, the secret is the SHA-256 of the token's value. Both are
- * outputs below, marked sensitive, to be copied into apps/web/mini2/.env.
+ * outputs below, marked sensitive, to be stored in OpenBao as noblesee/web.
  *
  * Terraform state is in a bucket of its own (state.tf), out of this
  * token's reach.

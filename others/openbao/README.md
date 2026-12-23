@@ -23,22 +23,118 @@ docker --context mini2 exec openbao-openbao-1 bao operator init
 docker --context mini2 exec openbao-openbao-1 cat /tls/cert.pem > ca.pem
 ```
 
+## Create your own login
+
+Run it in your own terminal: it asks for the root token and a new password, and shows neither. The
+login reads and changes everything under `kv/` for 50 days at a time. Run it again to change the
+password or, after editing `sign_in_time`, how long a sign-in lasts. Adding projects still needs the root token.
+
+```bash
+./create-owner.sh
+```
+
+## What goes where
+
+- `kv/general/<service>`: keys to your accounts with public services (AI, Cloudflare, email,
+  payments), and anything two projects share. Every project can read all of it.
+- `kv/<project>/<entry>`: what works only for that project. No other project can read it.
+
+A project login can therefore read the Cloudflare token that creates other tokens, so never put
+one on a server that serves the public. An app gets only the values its template names.
+
+Keep `SEAL_KEY`, the recovery keys, the root token, the `BACKUP_*` settings and the Cloudflare login
+outside OpenBao: they are what restores it.
+
 ## Add a project
+
+Needs the root token. The project gets a read-only AppRole for `kv/general/*` and `kv/tax/*`.
 
 ```bash
 read -rs BAO_TOKEN && export BAO_TOKEN
 ./add-project.sh tax
+unset BAO_TOKEN
 ```
 
-The project gets a read-only AppRole that sees `kv/tax/*` and nothing else.
-
-## Use it from this Mac
+To add all five current projects and sign in, in one go; it asks for the root token and then the
+owner password, and is safe to run again:
 
 ```bash
-brew install openbao
-export BAO_ADDR=https://mini2.taild10afa.ts.net:8200 BAO_CACERT=~/ws/ops/others/openbao/ca.pem
-bao kv put kv/tax/resend api_key=-        # reads the value from stdin
-bao kv get -field=api_key kv/tax/resend
+./setup-projects.sh
+```
+
+## Sign in
+
+Keeps a 50-day token in `~/.vault-token`, which the commands below use. Anyone who can read that
+file can read and change every credential. If this Mac is lost, use the root token to revoke it:
+`bao token revoke -mode=path auth/userpass/login/owner`.
+
+```bash
+./login.sh
+```
+
+## Store a credential
+
+From an env file, or typed with `-`. Other fields of the entry stay, each value is read back, and
+none is shown.
+
+```bash
+./put-secret.sh general/resend ~/ws/tax/mini2/.env RESEND_API_KEY
+./put-secret.sh general/telnyx ~/ws/tax/.env TELNYX_API_KEY=TELYNX_API_KEY   # FIELD=NAME_IN_FILE
+./put-secret.sh general/gemini - GEMINI_API_KEY
+```
+
+## Start an app with its credentials
+
+Commit a `.env.template` beside the app. A line is a plain value or a reference:
+
+```
+NEXT_PUBLIC_SERVER_URL=https://tax.sinokay.com
+RESEND_API_KEY=bao:general/resend#RESEND_API_KEY
+```
+
+```bash
+./with-env.sh ~/ws/tax/mini2 docker --context mini2 compose -f ~/ws/tax/mini2/compose.yaml up -d
+```
+
+The command gets the values in its environment and no `.env` is ever written. If an entry is
+missing, the command does not start. Containers keep what they were started with, so they restart
+without OpenBao; starting or deploying needs it running and `./login.sh` in the last 50 days.
+Compose must name each variable as `${NAME:?}`, so that a deploy without `with-env.sh` stops.
+
+Before deleting an old `.env`, compare it; only names are shown:
+
+```bash
+./check-env.sh ~/ws/tax/mini2
+```
+
+`others/openbao/.env` is the exception: OpenBao can't read its own seal key from itself.
+
+## Replace a key
+
+```bash
+./put-secret.sh --replace general/resend - RESEND_API_KEY
+./where-used.sh general/resend
+```
+
+Deploy every app it lists again, and copy the key to GitHub where a workflow uses it. Revoke
+the old key only after that.
+
+## Copy to GitHub Actions
+
+GitHub's runners can't reach OpenBao, so their secrets are copies.
+
+```bash
+. ./lib.sh
+BAO_TOKEN=$(cat ~/.vault-token) bao_run kv get -mount=kv -field=CLAUDE_CODE_OAUTH_TOKEN general/claude |
+  gh secret set CLAUDE_CODE_OAUTH_TOKEN -R fanchuanster/tax
+```
+
+## Tests
+
+They start a throwaway OpenBao in the current Docker context, and never use mini2.
+
+```bash
+python -m pytest -q
 ```
 
 ## Backup

@@ -18,15 +18,9 @@ its rules don't apply here.
 1. In the X developer portal, set the app's permission to **Read and write**.
    Then generate the **access token and secret** for the posting account. A token
    made before the permission change can only read.
-2. Put the four keys in `others/x/.secrets/x.env` (gitignored). Values in the
-   environment win over the file.
-
-   ```
-   X_API_KEY=
-   X_API_SECRET=
-   X_ACCESS_TOKEN=
-   X_ACCESS_TOKEN_SECRET=
-   ```
+2. Store the four keys in OpenBao under `general/x`. The `x` launcher reads them for
+   each command. Keys in the environment win, then `others/x/.secrets/x.env`
+   (gitignored), which market-digest uses on mini2.
 
 3. Link the launcher and the skill:
 

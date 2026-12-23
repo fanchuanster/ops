@@ -16,9 +16,8 @@ case "$command" in
       MEDIA_OUTLET="$here" MEDIA_ROOT_VARIABLE=YTB_DIR MEDIA_ROOT="${YTB_DIR:-$HOME/Movies/Youtube}" exec "$here/../media/box" edit.py "$@"
     fi ;;
   listen)
-    if [ -z "${GEMINI_API_KEY:-}" ] && [ -f "${YTB_GEMINI_ENV:-$HOME/ws/kj/.env}" ]; then
-      GEMINI_API_KEY="$(sed -n 's/^[[:space:]]*\(export[[:space:]]\{1,\}\)\{0,1\}GEMINI_API_KEY=//p' "${YTB_GEMINI_ENV:-$HOME/ws/kj/.env}" | tail -1 | sed -e 's/[[:space:]]\{1,\}#.*$//' -e 's/[[:space:]]*$//' | tr -d "\"'\r")"
-      export GEMINI_API_KEY
+    if [ -z "${GEMINI_API_KEY:-}" ]; then
+      exec "$here/../openbao/with-env.sh" "$here" "$here/.venv/bin/python" "$here/ytb.py" "$@"
     fi ;;
 esac
 exec "$here/.venv/bin/python" "$here/ytb.py" "$@"

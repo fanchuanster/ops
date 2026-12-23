@@ -156,7 +156,7 @@ oversight.
   `domain/googleIdentity.ts` under test, not in the handler: an unverified
   Google email is refused outright, because linking one to an existing account
   would be account takeover. Requires the redirect URIs registered in the Google
-  Cloud Console and the credentials in `apps/web/mini2/.env`.
+  Cloud Console and the credentials in OpenBao (`apps/web/mini2/.env.template`).
 - **AI-assisted OCR correction** — `correct` proposes, a human approves in a
   review file, `apply` edits. Never silent rewriting, per `CLAUDE.md` section 7,
   and enforced by deterministic guardrails rather than by the prompt: a proposal

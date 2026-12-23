@@ -147,8 +147,8 @@ already has a `videoId`.
 
 `ytb listen` has Gemini describe how a track sounds, and `ytb beats` measures
 where it changes. Both are explained in `others/media/README.md`. The Gemini
-key is read from `GEMINI_API_KEY`, or else from `~/ws/kj/.env`
-(`YTB_GEMINI_ENV` names another file), so it is never copied here.
+key is read from `GEMINI_API_KEY`, or else from
+OpenBao (`others/openbao/login.sh` first).
 
 ## Commands
 
