@@ -355,7 +355,7 @@ Two things must be true before anything arrives:
    unapproved sender — no bounce, no error, the book simply never appears — so
    this is the one failure the UI has to prevent rather than report.
 2. **The sending domain is verified.** Delivery goes over Resend's HTTP API.
-   Set `RESEND_API_KEY` in `apps/web/mini2/.env`, and put
+   Store `RESEND_API_KEY` in OpenBao at `general/resend`, and put
    the SPF/DKIM records Resend issues into `email_dns_records` in
    `infra/terraform.tfvars`. Amazon drops mail failing either check, just as
    silently.
