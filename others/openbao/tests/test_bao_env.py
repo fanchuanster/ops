@@ -158,7 +158,7 @@ def test_login_keeps_a_private_token_that_manages_credentials(server):
     token_file = server.folder / "token"
     assert stat.S_IMODE(token_file.stat().st_mode) == 0o600
     token = token_file.read_text()
-    assert json.loads(server.bao("token", "lookup", "-format=json", token=token).stdout)["data"]["ttl"] > 11 * 3600
+    assert json.loads(server.bao("token", "lookup", "-format=json", token=token).stdout)["data"]["ttl"] > 49 * 24 * 3600
     assert server.bao("kv", "put", "-mount=kv", "general/login-test", "-", token=token, stdin='{"A": "1"}').returncode == 0
     assert server.bao("kv", "get", "-mount=kv", "-field=A", "general/login-test", token=token).stdout == "1"
 
@@ -260,7 +260,7 @@ def test_setup_adds_every_project_and_signs_in(server):
     assert "owner password" not in output
     roles = server.bao("list", "auth/approle/role").stdout.split()
     assert {"noblesee", "kj", "tax", "agent-vault", "uberx"} <= set(roles)
-    assert "signed in as owner" in output
+    assert "signed in as owner for 50 days" in output
 
 
 def test_setup_with_a_wrong_token_changes_nothing(server):

@@ -98,7 +98,7 @@ recirc stack must be running first.
 
 The deploy reads the credentials from OpenBao and hands them to mini2's daemon,
 so no file holds them on this machine, on mini2's disk or in git. Sign in first
-if you haven't in the last 12 hours, then build on mini2 and roll the stack:
+if you haven't in the last 50 days, then build on mini2 and roll the stack:
 
 ```bash
 others/openbao/login.sh

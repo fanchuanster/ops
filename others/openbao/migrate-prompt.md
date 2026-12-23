@@ -14,7 +14,7 @@ examples. Don't change anything in `~/ws/ops`.
 
 | Command in `~/ws/ops/others/openbao` | Use |
 |---|---|
-| `login.sh` | The owner runs it in their own terminal; lasts 12 hours |
+| `login.sh` | The owner runs it in their own terminal; lasts 50 days |
 | `with-env.sh <folder> <command...>` | Runs a command with the values that `<folder>/.env.template` names; writes no file, and doesn't start if an entry is missing |
 | `check-env.sh <folder>` | Lists the names that differ between the template and the old `.env`, never values |
 | `put-secret.sh <section/entry> <env-file> FIELD[=NAME_IN_FILE]...` | Stores values, keeps the entry's other fields and reads each back; refuses to change a value without `--replace` |
@@ -83,7 +83,7 @@ Current values are already stored. Existing `general` fields:
 - zsh doesn't split `$VAR` into words: use a function or an array for a command prefix.
 - Vite reads `.env.local` over `.env`, even in production builds, and `.env.production` over both.
 - Multi-line files such as JSON keys are stored base64-encoded and decoded where they are used.
-- **Unattended jobs** (launchd, cron, restarts by a script) outlive the 12-hour sign-in. Don't invent
+- **Unattended jobs** (launchd, cron, restarts by a script) outlive the 50-day sign-in. Don't invent
   a login or save one anywhere: list those jobs, leave them working as they are, and ask the owner.
 
 ## If this is tax

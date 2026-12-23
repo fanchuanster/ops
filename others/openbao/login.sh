@@ -16,4 +16,6 @@ umask 077
 next=$(mktemp "$token_file.XXXXXX")
 printf %s "$token" > "$next"
 mv "$next" "$token_file"
-echo "signed in as $owner for 12 hours"
+hours=$(BAO_TOKEN=$token bao_run token lookup -format=json |
+  python3 -c 'import json, sys; print(json.load(sys.stdin)["data"]["ttl"] // 3600 + 1)')
+echo "signed in as $owner for $((hours / 24)) days and $((hours % 24)) hours"

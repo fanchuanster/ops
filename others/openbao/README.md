@@ -26,8 +26,8 @@ docker --context mini2 exec openbao-openbao-1 cat /tls/cert.pem > ca.pem
 ## Create your own login
 
 Run it in your own terminal: it asks for the root token and a new password, and shows neither. The
-login reads and changes everything under `kv/` for 12 hours at a time. Run it again to change the
-password. Adding projects still needs the root token.
+login reads and changes everything under `kv/` for 50 days at a time. Run it again to change the
+password or, after editing `sign_in_time`, how long a sign-in lasts. Adding projects still needs the root token.
 
 ```bash
 ./create-owner.sh
@@ -64,7 +64,9 @@ owner password, and is safe to run again:
 
 ## Sign in
 
-Keeps a 12-hour token in `~/.vault-token`, which the commands below use.
+Keeps a 50-day token in `~/.vault-token`, which the commands below use. Anyone who can read that
+file can read and change every credential. If this Mac is lost, use the root token to revoke it:
+`bao token revoke -mode=path auth/userpass/login/owner`.
 
 ```bash
 ./login.sh
@@ -96,7 +98,7 @@ RESEND_API_KEY=bao:general/resend#RESEND_API_KEY
 
 The command gets the values in its environment and no `.env` is ever written. If an entry is
 missing, the command does not start. Containers keep what they were started with, so they restart
-without OpenBao; starting or deploying needs it running and `./login.sh` in the last 12 hours.
+without OpenBao; starting or deploying needs it running and `./login.sh` in the last 50 days.
 Compose must name each variable as `${NAME:?}`, so that a deploy without `with-env.sh` stops.
 
 Before deleting an old `.env`, compare it; only names are shown:
