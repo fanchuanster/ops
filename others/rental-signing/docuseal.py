@@ -89,6 +89,6 @@ def cancel(identifier):
 
 def download(url):
     if not url.startswith("https://"):
-        raise RentalError("DocuSeal gave a download address that is not https")
+        raise RentalError("the download address is not https")
     with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "rental-signing/1.0"}), timeout=60) as response:
         return response.read()

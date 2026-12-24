@@ -23,7 +23,8 @@ The key is `general/docuseal` in OpenBao. Real signing needs a production key, w
 needs DocuSeal Pro ($20 a month plus $0.20 per completed document in December 2026).
 A sandbox key is free but its signatures are only tests.
 
-Tests: `.venv/bin/python -m pytest -q`. They never call DocuSeal.
+Tests: `.venv/bin/python -m pytest -q`. They never call DocuSeal, but
+download the standard lease when it is missing.
 
 ## Why it is built this way
 
@@ -49,10 +50,16 @@ Tests: `.venv/bin/python -m pytest -q`. They never call DocuSeal.
 
 ## Forms
 
+Neither PDF is in git. Copies of both are on mini2:
+
+```bash
+scp "mini2:ws/ops/others/rental-signing/templates/*.pdf" templates/
+```
+
 - `ontario-standard-lease-2229e.pdf`: form 2229E (2020/12), the "static" PDF from
-  [Ontario's forms site](https://forms.mgcs.gov.on.ca/en/dataset/047-2229). Check there
-  for a newer version; field names are tied to this one.
-- `rental-application-form-ontario.pdf`: gitignored, because its republishing terms are
-  unchecked. Download it from
-  [The Great Renter](https://thegreatrenter.com/forms/rental-application-form-ontario)
-  into `templates/`. Only the optional application form needs it.
+  [Ontario's forms site](https://forms.mgcs.gov.on.ca/en/dataset/047-2229). When it is
+  missing, the tool downloads it once and checks that it is the version its field names
+  were written for. Look there now and then for a newer version.
+- `rental-application-form-ontario.pdf`: from
+  [The Great Renter](https://thegreatrenter.com/forms/rental-application-form-ontario);
+  its republishing terms are unchecked. Only the optional application form needs it.

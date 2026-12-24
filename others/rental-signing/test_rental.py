@@ -193,6 +193,24 @@ def test_application_needs_income_proof_and_asks_nothing_about_credit(details):
     assert not any(word in box.name.lower() for box in boxes for word in ("credit", "birth", "ref1", "ref2"))
 
 
+def test_missing_lease_is_downloaded_once(monkeypatch, tmp_path):
+    content = forms.standard_lease().read_bytes()
+    calls = []
+    monkeypatch.setattr(forms, "LEASE", tmp_path / "lease.pdf")
+    monkeypatch.setattr(forms, "download", lambda url: calls.append(url) or content)
+    assert forms.standard_lease().read_bytes() == content
+    forms.standard_lease()
+    assert calls == [forms.LEASE_SOURCE]
+
+
+def test_changed_official_lease_is_refused(monkeypatch, tmp_path):
+    monkeypatch.setattr(forms, "LEASE", tmp_path / "lease.pdf")
+    monkeypatch.setattr(forms, "download", lambda url: b"another version")
+    with pytest.raises(rules.RentalError, match="form has changed"):
+        forms.standard_lease()
+    assert not (tmp_path / "lease.pdf").exists()
+
+
 def test_missing_application_form_says_where_to_get_it(details, monkeypatch, tmp_path):
     monkeypatch.setattr(forms, "APPLICATION", tmp_path / "none.pdf")
     with pytest.raises(rules.RentalError, match="thegreatrenter.com"):

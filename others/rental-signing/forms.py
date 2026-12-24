@@ -1,3 +1,4 @@
+import hashlib
 import io
 import re
 from dataclasses import dataclass, field
@@ -9,10 +10,17 @@ from reportlab.lib.styles import ParagraphStyle
 from reportlab.platypus import KeepTogether, Paragraph, SimpleDocTemplate
 from xml.sax.saxutils import escape
 
+from docuseal import download
 from rules import RentalError, address, money, tenant_name, total_rent
 
 TEMPLATES = Path(__file__).resolve().parent / "templates"
 LEASE = TEMPLATES / "ontario-standard-lease-2229e.pdf"
+LEASE_PAGE = "https://forms.mgcs.gov.on.ca/en/dataset/047-2229"
+LEASE_SOURCE = (
+    "https://forms.mgcs.gov.on.ca/dataset/edff7620-980b-455f-9666-643196d8312f"
+    "/resource/05677ea2-3173-4c0e-9a14-7a06cbcb41b9/download/2229e_standard-lease_static.pdf"
+)
+LEASE_SHA256 = "bb5df10cd31bd614329a3f4c18b1129191a7f7e85ec0390f529f4bbb4cf74f90"
 APPLICATION = TEMPLATES / "rental-application-form-ontario.pdf"
 APPLICATION_SOURCE = "https://thegreatrenter.com/forms/rental-application-form-ontario"
 DETAILS_ROLE = "Landlord details"
@@ -346,8 +354,21 @@ def terms_text(details, folder):
     return path.read_text(encoding="utf-8")
 
 
+def standard_lease():
+    if LEASE.exists():
+        return LEASE
+    try:
+        content = download(LEASE_SOURCE)
+    except OSError as error:
+        raise RentalError(f"the standard lease is missing and {LEASE_PAGE} did not answer: {error}")
+    if hashlib.sha256(content).hexdigest() != LEASE_SHA256:
+        raise RentalError(f"Ontario's form has changed: see {LEASE_PAGE}, and check the field names before using the new version")
+    LEASE.write_bytes(content)
+    return LEASE
+
+
 def build_lease(details, terms):
-    doc = pymupdf.open(LEASE)
+    doc = pymupdf.open(standard_lease())
     doc.authenticate("")
     form = Form(doc)
     for write in (write_parties, write_property, write_rent, write_services, write_conditions):
