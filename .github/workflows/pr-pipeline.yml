@@ -191,8 +191,8 @@ jobs:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: others/*/requirements*.txt
-      - run: pip install pytest -e others/media -r others/ot/requirements.txt -r others/rednote/requirements.txt -r others/ytb/requirements.txt -r others/media/requirements.txt
-      - run: for dir in media openbao ot photos rednote ytb; do (cd "others/$dir" && python -m pytest -q) || exit 1; done
+      - run: pip install pytest -e others/media -r others/ot/requirements.txt -r others/rednote/requirements.txt -r others/rental-signing/requirements.txt -r others/ytb/requirements.txt -r others/media/requirements.txt
+      - run: for dir in media openbao ot photos rednote rental-signing ytb; do (cd "others/$dir" && python -m pytest -q) || exit 1; done
         env:
           TZ: America/Toronto
           MEDIA_FONT: /usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc

@@ -1,0 +1,7 @@
+#!/bin/sh
+here="$(dirname "$(realpath "$0")")"
+case "${1:-}" in
+  send|status|fetch|cancel)
+    [ -n "${DOCUSEAL_API_TOKEN:-}" ] || exec "$here/../openbao/with-env.sh" "$here" "$here/.venv/bin/python" "$here/rental.py" "$@" ;;
+esac
+exec "$here/.venv/bin/python" "$here/rental.py" "$@"

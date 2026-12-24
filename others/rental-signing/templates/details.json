@@ -1,0 +1,35 @@
+{
+  "type": "room",
+  "landlords": [{"name": "", "email": "", "phone": null}],
+  "tenants": [{"first_name": null, "last_name": null, "email": "", "phone": null}],
+  "property": {
+    "unit": null,
+    "street_number": "",
+    "street_name": "",
+    "city": "",
+    "postal_code": "",
+    "condo": false,
+    "parking": null
+  },
+  "notice_address": null,
+  "notices_by_email": true,
+  "start": "",
+  "end": null,
+  "rent": {"amount": null, "due_day": "First", "parking": 0, "extras": [], "method": "", "payable_to": null},
+  "rent_deposit": 0,
+  "key_deposit": {"amount": 0, "description": null},
+  "services": {
+    "gas": null,
+    "air_conditioning": true,
+    "storage": false,
+    "laundry": null,
+    "guest_parking": null,
+    "others": [],
+    "details": null
+  },
+  "utilities": {"electricity": null, "heat": null, "water": null, "details": null},
+  "smoking": null,
+  "insurance_required": false,
+  "application_retention_days": null,
+  "terms": "room-additional-terms.md"
+}
