@@ -7,7 +7,7 @@ from pathlib import Path
 import pymupdf
 from reportlab.lib.pagesizes import letter
 from reportlab.lib.styles import ParagraphStyle
-from reportlab.platypus import KeepTogether, Paragraph, SimpleDocTemplate
+from reportlab.platypus import Paragraph, SimpleDocTemplate
 from xml.sax.saxutils import escape
 
 from docuseal import download
@@ -25,6 +25,7 @@ APPLICATION = TEMPLATES / "rental-application-form-ontario.pdf"
 APPLICATION_SOURCE = "https://thegreatrenter.com/forms/rental-application-form-ontario"
 DETAILS_ROLE = "Landlord details"
 BLANK = "_" * 26
+ROOM_DETAILS = "The tenant rents one private bedroom and shares the kitchen, bathrooms, laundry room, hallways and entrances with other residents."
 SECTION = "form1[0].page1[0].body[0].section{}[0]."
 NEVER_ASKED = {
     "sin", "id_number", "bank", "consent_credit", "dob",
@@ -220,7 +221,7 @@ def write_services(form, details):
     for index, name in enumerate(services["others"]):
         form.write(f"{row}other[{index}].specify[0]", name)
         form.tick(f"{row}other[{index}].yes[0]")
-    form.write(six + "comment[0]", services["details"])
+    form.write(six + "comment[0]", services["details"] or (ROOM_DETAILS if details["type"] == "room" else None))
     for index, name in enumerate(("electricity", "heat", "water")):
         options = {"Landlord": f"{six}utilities[0].Landlord[{index}]", "Tenant": f"{six}utilities[0].tenant[{index}]"}
         form.choose(f"Who pays for {name}?", options, utilities[name] and utilities[name].title())
@@ -247,100 +248,51 @@ def write_conditions(form, details):
     form.tick(SECTION.format(15) + ("choice1[1]" if details["terms"] else "choice1[0]"))
 
 
-def people_lines(details, label, values):
-    group = "landlords" if label.startswith("Landlord") else "tenants"
-    who, _, what = label.partition("’s ")
-    return [f"{numbered(who, index)}’s {what}: {values[index] or BLANK}" for index in range(len(details[group]))]
-
-
-def internet_line(details):
-    if any(name.lower() == "internet" for name in details["services"]["others"]):
-        return "Internet service is included in the rent."
-    charge = next((extra["amount"] for extra in details["rent"]["extras"] if extra["name"].lower() == "internet"), None)
-    if charge:
-        return f"Internet service is provided for CAD ${dollars(charge)} per month, paid with the rent."
-    return "Internet service is not included in the rent."
-
-
-def signature_lines(details, who):
-    group = "landlords" if who == "Landlord" else "tenants"
-    return [line for index in range(len(details[group])) for line in (f"{numbered(who, index)}’s Signature: {BLANK}", f"Date: {BLANK}")]
+def people_lines(who, names):
+    return [f"{numbered(who, index)}: {name or BLANK}" for index, name in enumerate(names)]
 
 
 def fill_terms(text, details):
-    place, rent = details["property"], details["rent"]
-    deposit = money(details["rent_deposit"])
-    rent_lines = [f"Monthly rent: CAD ${dollars(total_rent(details))}"]
-    if deposit > 0:
-        rent_lines.append(f"Rent deposit: CAD ${dollars(deposit)}, applied to the last month’s rent, as set out in section 8 of the Standard Lease.")
+    unit = details["property"]["unit"]
     swaps = {
-        "City: _": [f"{place['city']}, Ontario, Canada"],
-        "Landlord’s Full Legal Name: _": people_lines(details, "Landlord’s Full Legal Name", [p["name"] for p in details["landlords"]]),
-        "Tenant’s Full Legal Name: _": people_lines(details, "Tenant’s Full Legal Name", [tenant_name(p) for p in details["tenants"]]),
-        "Landlord’s Email: _": people_lines(details, "Landlord’s Email", [p["email"] for p in details["landlords"]]),
-        "Tenant’s Email: _": people_lines(details, "Tenant’s Email", [p["email"] for p in details["tenants"]]),
-        "Rental Property Address: _": [f"Rental Property Address: {address(details)}"],
-        "Room Number: _": [f"Room Number: {place['unit'] or 'Whole unit'}"],
-        "Monthly rent: CAD $_": rent_lines,
-        "Rent is payable on the _": [f"Rent is payable on the {rent['due_day'].lower()} day of each month."],
-        "Payment method: _": [f"Payment method: {rent['method']}"],
-        "Internet service is not included": [internet_line(details)],
-        "Landlord’s Signature: _": signature_lines(details, "Landlord"),
-        "Tenant’s Signature: _": signature_lines(details, "Tenant"),
-        "Date: _": [],
-    }
-    unpaid = {
-        "* Water": details["utilities"]["water"] == "tenant", "* Electricity": details["utilities"]["electricity"] == "tenant",
-        "* Heating": details["utilities"]["heat"] == "tenant", "* Natural gas": details["services"]["gas"] is False,
+        "Attached to the Ontario Standard Lease for: _": [
+            f"Attached to the Ontario Standard Lease for {address(details)}" + (f": {unit}" if unit else ""),
+        ],
+        "Landlord: _": people_lines("Landlord", [person["name"] for person in details["landlords"]]),
+        "Tenant: _": people_lines("Tenant", [tenant_name(person) for person in details["tenants"]]),
     }
     lines = []
-    for line in (raw.strip() for raw in text.splitlines()):
-        if not line or unpaid.get(line):
-            continue
+    for line in filter(None, (raw.strip() for raw in text.splitlines())):
         lines += next((new for start, new in swaps.items() if line.startswith(start)), [line])
     return lines
 
 
 def terms_pdf(lines):
-    body = ParagraphStyle("body", fontName="Helvetica", fontSize=10, leading=13, spaceAfter=5)
-    heading = ParagraphStyle("heading", parent=body, fontName="Helvetica-Bold", fontSize=11.5, spaceBefore=7, keepWithNext=1)
-    title = ParagraphStyle("title", parent=heading, fontSize=14, leading=18)
-    bullet = ParagraphStyle("bullet", parent=body, leftIndent=22, bulletIndent=10, spaceAfter=1)
-    signing = ParagraphStyle("signing", parent=body, spaceBefore=14, spaceAfter=8)
+    body = ParagraphStyle("body", fontName="Helvetica", fontSize=11, leading=15, spaceAfter=8)
+    title = ParagraphStyle("title", parent=body, fontName="Helvetica-Bold", fontSize=14, leading=18)
+    bullet = ParagraphStyle("bullet", parent=body, leftIndent=22, bulletIndent=10, spaceAfter=3)
 
     def paragraph(index, line):
+        text = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", escape(line))
         if line.startswith("* "):
-            return Paragraph(escape(line[2:]), bullet, bulletText="•")
-        if index == 0:
-            return Paragraph(escape(line), title)
-        if re.fullmatch(r"\d+\. [A-Z ]+", line):
-            return Paragraph(escape(line), heading)
-        return Paragraph(escape(line), signing if line.startswith("Date: _") or "Signature: _" in line else body)
+            return Paragraph(text[2:], bullet, bulletText="•")
+        return Paragraph(text, body if index else title)
 
-    story = [paragraph(index, line) for index, line in enumerate(lines)]
-    start = next((index for index, line in enumerate(lines) if re.fullmatch(r"\d+\. SIGNATURES", line)), len(lines))
     target = io.BytesIO()
-    pages = SimpleDocTemplate(target, pagesize=letter, leftMargin=60, rightMargin=60, topMargin=44, bottomMargin=44, title="Additional Terms")
-    pages.build(story[:start] + ([KeepTogether(story[start:])] if story[start:] else []))
+    pages = SimpleDocTemplate(target, pagesize=letter, leftMargin=60, rightMargin=60, topMargin=60, bottomMargin=60, title="Additional Terms")
+    pages.build([paragraph(index, line) for index, line in enumerate(lines)])
     return pymupdf.open("pdf", target.getvalue())
 
 
 def terms_boxes(doc, first_page):
-    boxes, signer = [], None
+    boxes = []
     for page in doc:
         words = page.get_text("words", sort=True)
         for word in (w for w in words if re.fullmatch(r"_{10,}", w[4])):
             label = " ".join(w[4] for w in words if w[5:7] == word[5:7] and w[0] < word[0]).rstrip(":")
-            person = re.fullmatch(r"((?:Landlord|Tenant)(?: \d)?)’s (Full Legal Name|Signature)", label)
-            if person:
-                signer, kind = person.group(1), "text" if person.group(2) != "Signature" else "signature"
-                title = f"{signer}: {'full legal name' if kind == 'text' else 'signature'}"
-            elif label == "Date" and signer:
-                kind, title = "date", f"{signer}: date signed"
-            else:
+            if not re.fullmatch(r"Tenant(?: \d)?", label):
                 raise RentalError(f"the additional terms have a blank nobody fills: {label}")
-            height = 24 if kind == "signature" else 15
-            boxes.append(Box(title, kind, signer, first_page + page.number, (word[0], word[3] - height, word[2] + 40, word[3])))
+            boxes.append(Box(f"{label}: full legal name", "text", label, first_page + page.number, (word[0], word[3] - 16, word[2] + 60, word[3])))
     return boxes
 
 

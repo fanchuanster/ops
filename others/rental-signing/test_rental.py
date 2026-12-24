@@ -1,5 +1,6 @@
 import copy
 import json
+import re
 from argparse import Namespace
 from datetime import date
 
@@ -78,11 +79,6 @@ def test_same_email_for_both_sides_is_refused(details):
     assert "a landlord and a tenant have the same email" in rules.problems(details)
 
 
-def test_room_terms_need_to_know_who_pays_utilities(details):
-    details["utilities"]["heat"] = None
-    assert any("say who pays" in problem for problem in rules.problems(details))
-
-
 def test_questionable_terms_are_named(details):
     found = " ".join(rules.warnings(details, "No pets. A damage deposit of $200 is due.", date(2026, 12, 1)))
     assert "a pet ban" in found and "a deposit the Act does not allow" in found
@@ -100,14 +96,14 @@ def test_unknown_tenant_name_is_left_to_the_tenant(details):
     doc, boxes = forms.build_lease(details, TERMS)
     assert roles(boxes, "Tenant: last name") == {"Tenant"}
     assert len([box for box in boxes if box.name == "Tenant: full legal name"]) == 2
-    assert len(doc) == 16
+    assert len(doc) == 15
 
 
 def test_known_tenant_name_is_printed_and_not_asked(details):
     details["tenants"][0].update(first_name="Toni", last_name="Sample")
     doc, boxes = forms.build_lease(details, TERMS)
     assert not any("name" in box.name for box in boxes)
-    assert "Tenant’s Full Legal Name: Toni Sample" in text_of(doc)
+    assert "Tenant: Toni Sample" in text_of(doc)
 
 
 def test_owner_defaults_are_filled_in(details):
@@ -132,13 +128,18 @@ def test_landlord_with_nothing_open_signs_only_once(details):
     assert [signer["role"] for signer in rental.signers(details, "lease", boxes)] == ["Tenant", "Landlord"]
 
 
-def test_everyone_signs_the_lease_and_the_attachment(details):
+def test_everyone_signs_once_on_the_signature_page(details):
     details["landlords"].append({"name": "Sam Example", "email": "sam@example.com", "phone": None})
     details["tenants"].append({"first_name": "Kai", "last_name": "Sample", "email": "kai@example.com", "phone": None})
-    _, boxes = forms.build_lease(details, TERMS)
+    doc, boxes = forms.build_lease(details, TERMS)
     for role in ("Landlord", "Landlord 2", "Tenant", "Tenant 2"):
-        signed = [box.page for box in boxes if box.role == role and box.kind == "signature"]
-        assert signed[0] == 6 and signed[1] >= 14
+        assert [box.page for box in boxes if box.role == role and box.kind == "signature"] == [6]
+    assert "Landlord 2: Sam Example" in text_of(doc) and "Tenant 2: Kai Sample" in text_of(doc)
+
+
+def test_attachment_names_the_room_it_belongs_to(details):
+    lines = forms.fill_terms(TERMS, details)
+    assert "Attached to the Ontario Standard Lease for 12 Sample Street, Oakville, ON A1A 1A1: Room 2" in lines
 
 
 def test_whole_unit_needs_no_attachment(details):
@@ -147,28 +148,19 @@ def test_whole_unit_needs_no_attachment(details):
     assert len(doc) == 14
 
 
-def test_attachment_lists_both_emails(details):
-    lines = forms.fill_terms(TERMS, details)
-    assert "Landlord’s Email: lee@example.com" in lines and "Tenant’s Email: toni@example.com" in lines
+def test_a_room_lease_names_the_shared_areas(details):
+    doc, _ = forms.build_lease(details, TERMS)
+    assert "shares the kitchen, bathrooms, laundry room" in " ".join(doc[2].get_text().split())
 
 
-def test_room_terms_need_email_notices(details):
-    details["notices_by_email"] = None
-    assert any("agree on email" in problem for problem in rules.problems(details))
-
-
-def test_attachment_follows_the_details(details):
-    details["services"]["others"] = []
-    details["utilities"]["water"] = "tenant"
-    lines = forms.fill_terms(TERMS, details)
-    assert "Internet service is not included in the rent." in lines
-    assert "* Water" not in lines and "* Electricity" in lines
-    assert any(line.startswith("Rent deposit: CAD $500.00") for line in lines)
+def test_room_terms_do_not_repeat_the_standard_lease():
+    for word in ("rent", "deposit", "utilities", "parking", "email", "guest", "repair", "smok", "insurance"):
+        assert not re.search(rf"\b{word}", TERMS.split("The Tenant will:")[1], re.I)
 
 
 def test_a_blank_nobody_fills_is_refused(details):
     with pytest.raises(rules.RentalError, match="Favourite colour"):
-        forms.build_lease(details, TERMS.replace("5. LAUNDRY", "Favourite colour: ____________\n\n5. LAUNDRY"))
+        forms.build_lease(details, TERMS + "\nFavourite colour: ____________\n")
 
 
 def test_too_long_text_is_refused(details):

@@ -11,6 +11,15 @@ Request: $ARGUMENTS
 Each rental is a folder `~/Documents/Rentals/<street>-<unit>-<start month>/`.
 It holds personal data: never put it, or anything from it, in a git repository.
 
+**Keep it simple but sufficient for both sides.** One email, one link, one PDF, one
+signature each. Don't add forms, steps, clauses or questions the law or the owner doesn't
+need, and don't repeat in the additional terms what the standard lease already says.
+
+1. The owner gives the details; ask once for what is missing.
+2. Build the lease and draft the email. The owner approves both.
+3. The tenant sends the documents and signs.
+4. The landlord checks the documents, then signs. Both get the signed copy.
+
 ## 1. Choose the contract
 
 Ask what is being rented, unless the owner already said:
@@ -18,7 +27,7 @@ Ask what is being rented, unless the owner already said:
 | `type` | Situation | Contract |
 |---|---|---|
 | `unit` | whole unit, own kitchen and bathroom | Ontario standard lease; `terms` is `null` or the owner's own file |
-| `room` | room, shared only with other tenants | standard lease + `room-additional-terms.md` |
+| `room` | room, shared only with other tenants | standard lease + `room-additional-terms.md` (one page, covered by the lease signature) |
 | `room-with-owner` | kitchen or bathroom shared with the owner, or their spouse, child or parent, who lives there | none yet: say so and stop |
 
 The facts decide, not the choice. Outside Ontario, stop: these forms don't apply.
@@ -30,7 +39,8 @@ asking for the documents and giving the lease signing link:
 >    pay; your photo ID, as a scan or on a quick video call; and your current landlord's
 >    name and phone number. You can cover your SIN, bank account number, ID number, and any
 >    spending on the statements.
-> 2. Please read and sign the lease here: [signing link]
+> 2. Please read the lease and sign on page 7: [signing link]
+>    The last page has a few house rules for the room.
 >
 > I'll review your documents and then sign. The lease is final once we have both signed.
 
@@ -69,8 +79,7 @@ rental new ~/Documents/Rentals/<name>      # writes a blank details.json
 - **Fill in what the owner gave you. Leave everything else `null`**: an open choice
   goes to the landlord to answer, and a missing tenant name to the tenant. Don't guess.
 - Must be given: landlord's legal name and email, tenant's email, street address with
-  postal code, start date, rent and how it is paid. With the room terms, also who pays
-  for gas, electricity, heat and water, and `"laundry": "free"`.
+  postal code, start date, rent and how it is paid.
 - **The owner gives the information first; then prompt for what is missing.** Compare it
   with the list below and ask for all the gaps in one short numbered message, never one
   at a time. Don't ask again for anything already given. State the defaults you will use

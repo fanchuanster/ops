@@ -118,28 +118,13 @@ def service_problems(details):
     return problems
 
 
-def attachment_problems(details):
-    if details["terms"] != "room-additional-terms.md":
-        return []
-    problems = []
-    if details["services"]["laundry"] != "free":
-        problems.append("the room terms say laundry is free: set laundry to free or use other terms")
-    if details["services"]["gas"] is None or None in [details["utilities"][name] for name in ("electricity", "heat", "water")]:
-        problems.append("the room terms list the included utilities: say who pays for gas, electricity, heat and water")
-    if details["notices_by_email"] is not True:
-        problems.append("the room terms agree on email: set notices_by_email to true or use other terms")
-    if money(details["rent"]["parking"]) > 0:
-        problems.append("the room terms say parking is not included: use other terms")
-    return problems
-
-
 def problems(details):
     if details["type"] not in TYPES:
         return [f"type is one of {', '.join(TYPES)}"]
     if details["type"] == "room-with-owner":
         return ["a room sharing a kitchen or bathroom with the owner or their close family is outside the Act: there is no contract template for it yet"]
     found = people_problems(details) + place_problems(details) + money_problems(details)
-    return found + term_problems(details) + service_problems(details) + attachment_problems(details)
+    return found + term_problems(details) + service_problems(details)
 
 
 def warnings(details, terms_text, today):
