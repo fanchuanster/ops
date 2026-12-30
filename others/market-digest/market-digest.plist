@@ -8,7 +8,7 @@
   <array>
     <string>/bin/sh</string>
     <string>-c</string>
-    <string>cd /Users/wen/ws/ops/others/market-digest &amp;&amp; { [ ! -f .secrets/claude.env ] || { set -a; . .secrets/claude.env; set +a; }; } &amp;&amp; exec node run.mjs</string>
+    <string>cd /Users/wen/srv/ops/others/market-digest &amp;&amp; { [ ! -f .secrets/claude.env ] || { set -a; . .secrets/claude.env; set +a; }; } &amp;&amp; exec node run.mjs</string>
   </array>
   <key>EnvironmentVariables</key>
   <dict>
@@ -67,8 +67,8 @@
     <dict><key>Hour</key><integer>23</integer><key>Minute</key><integer>50</integer></dict>
   </array>
   <key>StandardOutPath</key>
-  <string>/Users/wen/ws/ops/others/market-digest/logs/run.log</string>
+  <string>/Users/wen/srv/ops/others/market-digest/logs/run.log</string>
   <key>StandardErrorPath</key>
-  <string>/Users/wen/ws/ops/others/market-digest/logs/run.log</string>
+  <string>/Users/wen/srv/ops/others/market-digest/logs/run.log</string>
 </dict>
 </plist>

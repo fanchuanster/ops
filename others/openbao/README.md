@@ -72,6 +72,12 @@ file can read and change every credential. If this Mac is lost, use the root tok
 ./login.sh
 ```
 
+On mini2, sign out as soon as the work is done. It cancels the token and removes the file:
+
+```bash
+./logout.sh
+```
+
 ## Store a credential
 
 From an env file, or typed with `-`. Other fields of the entry stay, each value is read back, and

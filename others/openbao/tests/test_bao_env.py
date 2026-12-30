@@ -254,6 +254,22 @@ def test_check_names_what_differs_without_values(server, tmp_path):
     assert server.run("check-env.sh", tmp_path).stdout == "no differences\n"
 
 
+def test_signing_out_cancels_the_token_and_removes_the_file(server, tmp_path):
+    token_file = tmp_path / "token"
+    server.in_terminal("login.sh", ["owner password"])
+    (server.folder / "token").rename(token_file)
+    token = token_file.read_text()
+    env = {**server.env, "BAO_TOKEN_FILE": str(token_file)}
+    unreachable = subprocess.run([HERE / "logout.sh"], env={**env, "BAO_CONTAINER": "absent"}, capture_output=True, text=True)
+    assert unreachable.returncode == 1 and token_file.exists()
+    assert subprocess.run([HERE / "logout.sh"], env=env, capture_output=True, text=True).stdout == "signed out\n"
+    assert not token_file.exists()
+    assert server.bao("token", "lookup", token=token).returncode != 0
+    token_file.write_text(token)
+    assert subprocess.run([HERE / "logout.sh"], env=env, capture_output=True, text=True).returncode == 0
+    assert not token_file.exists()
+
+
 def test_setup_adds_every_project_and_signs_in(server):
     code, output = server.in_terminal("setup-projects.sh", ["root", "owner password"])
     assert code == 0, output

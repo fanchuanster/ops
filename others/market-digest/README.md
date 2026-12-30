@@ -30,19 +30,21 @@ It runs on mini2, the home server, so it does not depend on the MacBook being
 on. mini2 has no Homebrew: Node, `yt-dlp`, Deno (yt-dlp's YouTube runtime) and
 Claude Code live in `~/.local/bin` there.
 
-1. Copy the job, the X keys and the state across:
-   `rsync -a --exclude logs others/x others/market-digest mini2:ws/ops/others/`
+1. Copy the code. It runs from `~/srv`, not from the clone in `~/ws` that work
+   happens in, so changing branches there can't change the job. This is also how
+   to update it. The keys, state and log already on mini2 are never touched:
+   `rsync -a --exclude logs --exclude state --exclude .secrets others/x others/market-digest mini2:srv/ops/others/`
 2. On the MacBook, run `claude setup-token`. Put the token on mini2 in
    `others/market-digest/.secrets/claude.env` (gitignored, mode 600) as
    `CLAUDE_CODE_OAUTH_TOKEN=...`. The job loads that file when it exists.
 3. On mini2, load the job:
 
 ```bash
-cp ~/ws/ops/others/market-digest/market-digest.plist ~/Library/LaunchAgents/com.ops.market-digest.plist
+cp ~/srv/ops/others/market-digest/market-digest.plist ~/Library/LaunchAgents/com.ops.market-digest.plist
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.ops.market-digest.plist
 ```
 
-The X keys come from `others/x` (see its README). To stop the job, run
+The X keys come from `~/srv/ops/others/x/.secrets/x.env` on mini2. To stop the job, run
 `launchctl bootout gui/$(id -u)/com.ops.market-digest`. Load it on one machine
 only, or both will post the same show.
 
