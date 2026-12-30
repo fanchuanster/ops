@@ -2,6 +2,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -24,6 +25,7 @@ def test_a_running_agent_can_always_be_rejoined():
 
 @pytest.fixture
 def run(tmp_path):
+    sockets = tempfile.mkdtemp(prefix="dev-", dir="/tmp")
     for repo in ("ops", "kj", "tax"):
         (tmp_path / "ws" / repo / ".git").mkdir(parents=True)
     env = {
@@ -32,7 +34,7 @@ def run(tmp_path):
         "DEV_STATE": str(tmp_path / "state"),
         "DEV_AGENT": "cat",
         "DEV_PRESSURE": "2",
-        "TMUX_TMPDIR": str(tmp_path),
+        "TMUX_TMPDIR": sockets,
     }
     env.pop("TMUX", None)
 
@@ -44,8 +46,8 @@ def run(tmp_path):
         return process.returncode, out, err
 
     start.env = env
-    start.folder = tmp_path
-    return start
+    yield start
+    shutil.rmtree(sockets)
 
 
 def test_a_second_build_is_refused_and_the_first_continues(run):
