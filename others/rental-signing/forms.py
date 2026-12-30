@@ -51,7 +51,6 @@ UPLOADS = (
     ("Photo ID", "2. Photo ID (optional to upload): or show it to the landlord in person or on a video call", False),
 )
 APPLICATION_KINDS = {"signature": "signature", "signature_date": "date"}
-ROLE_COLOURS = {"Landlord details": (0.85, 0.45, 0), "Landlord": (0, 0.35, 0.8), "Tenant": (0, 0.55, 0.25)}
 
 
 @dataclass
@@ -378,14 +377,3 @@ def build_application(details, tenant):
     add_uploads(form)
     form.doc.xref_set_key(form.doc.pdf_catalog(), "AcroForm", "null")
     return form.doc, form.boxes
-
-
-def preview(pdf, boxes):
-    doc = pymupdf.open("pdf", pdf)
-    for box in boxes:
-        colour = ROLE_COLOURS.get(box.role) or ROLE_COLOURS[box.role.split()[0]]
-        page, rect = doc[box.page], pymupdf.Rect(box.rect)
-        page.draw_rect(rect, color=colour, fill=colour, fill_opacity=0.15, width=0.8)
-        if rect.width > 60:
-            page.insert_text((rect.x0 + 3, rect.y1 - 3), f"{box.role} fills: {box.kind}", fontsize=7, color=colour)
-    return doc.tobytes(garbage=4, deflate=True)

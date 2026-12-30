@@ -1,6 +1,6 @@
 ---
 name: rental
-description: Prepare an Ontario rental for online signing — fill the standard lease (and the additional terms) from the owner's details, optionally a tenant application form, show a preview, send it through DocuSeal so tenant and landlord sign, follow who has signed and download the signed copy
+description: Prepare an Ontario rental for online signing — fill the standard lease (and the additional terms) from the owner's details, optionally a tenant application form, show it for approval, send it through DocuSeal so tenant and landlord sign, follow who has signed and download the signed copy
 argument-hint: "[who, where, dates, rent] | status | fetch"
 ---
 
@@ -43,6 +43,11 @@ asking for the documents and giving the lease signing link:
 >    The last page has a few house rules for the room.
 >
 > I'll review your documents and then sign. The lease is final once we have both signed.
+
+Don't mention tenant's insurance in this email, even when the lease requires it.
+
+**Sign every rental email and message "David", never "Wen".** That is the name the user goes
+by with tenants, applicants and landlords. The lease itself still carries legal names.
 
 The landlord signs last, only after checking the documents, and takes no deposit and hands
 over no keys before that.
@@ -117,15 +122,18 @@ Say these when they apply:
 
 This is general information, not legal advice.
 
-## 3. Build and show the preview
+## 3. Build and show the lease
 
 ```bash
 rental build lease <folder>                # or: rental build application <folder> [--tenant 2]
 ```
 
-Open the preview PDF for the owner; its coloured boxes show who fills in what. Look at
-the pages yourself first. List who signs in which order, what is left blank, every
+Open `lease.pdf` for the owner. Look at the pages yourself first. List who signs in which order, what is left blank, every
 `note:` line, and anything you assumed.
+
+There is one PDF, `lease.pdf`: the owner reviews the same file the tenant signs. Never make
+a separate preview copy. If anything changes after the review,
+send the new `lease.pdf` for review again before signing.
 
 Order: the landlord answers open choices, then the tenants sign, then the landlord signs.
 
@@ -139,8 +147,8 @@ rental send lease <folder> --approved <code printed by build>
 
 - Any change to the details needs a new build and a new yes.
 - "sandbox key" means nothing was sent. A production key needs DocuSeal Pro. Without
-  it, the owner uploads `lease.pdf` at docuseal.com and places the boxes shown in the
-  preview, on the free plan (10 emails a month).
+  it, the owner uploads `lease.pdf` at docuseal.com and places the signature and
+  date boxes on page 7, on the free plan (10 emails a month).
 - `--no-email` prints the signing links instead. In the sandbox use it only with
   made-up people: a sandbox signature is not a real one.
 - Never fill in, sign or complete a step for a real landlord or tenant.

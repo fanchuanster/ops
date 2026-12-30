@@ -98,9 +98,8 @@ def build(options):
     }
     name = document_name(options)
     (folder / f"{name}.pdf").write_bytes(pdf)
-    (folder / f"{name}-preview.pdf").write_bytes(forms.preview(pdf, boxes))
     write_json(folder / f"{name}.plan.json", plan)
-    logger.info("%s", folder / f"{name}-preview.pdf")
+    logger.info("%s", folder / f"{name}.pdf")
     for signer in plan["signers"]:
         asked = list(dict.fromkeys(box.name for box in boxes if box.role == signer["role"]))
         logger.info("%d. %s <%s>: %s", signer["order"] + 1, signer["role"], signer["email"], "; ".join(asked))
@@ -136,7 +135,7 @@ def send(options):
     if plan["details"] != digest((folder / "details.json").read_bytes(), forms.terms_text(details, folder).encode()):
         raise RentalError("the details changed after the build: build and review it again")
     if options.approved != approval_code(folder, name):
-        raise RentalError("the approval code does not match this build: review the preview again")
+        raise RentalError("the approval code does not match this build: review the PDF again")
     if not options.no_email and docuseal.is_sandbox():
         raise RentalError("the DocuSeal key is a sandbox key, for tests only: nothing was sent. Store a production key, or test with --no-email")
     result = docuseal.send(plan, (folder / f"{name}.pdf").read_bytes(), not options.no_email)
