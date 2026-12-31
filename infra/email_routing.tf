@@ -1,12 +1,12 @@
 # Inbound mail for the zone, by Cloudflare Email Routing: addresses here
-# forward to the owner's own inbox. Only tax@ exists, because the tax
-# portal's privacy notice names it as the contact for privacy questions
-# and complaints; an address the law points clients to must reach a
-# person. Sending (Resend, the send. records in dns.tf) is unaffected:
+# forward to the owner's own inbox. The tax portal's privacy notice names
+# tax@ as the contact for privacy questions and complaints; an address the
+# law points clients to must reach a person. hi@ is the contact on the
+# recirc console's sign-in page (repo kj). Sending (Resend, the send. records in dns.tf) is unaffected:
 # routing adds MX and SPF records on the apex only.
 #
 # The destination must be verified once: Cloudflare emails it a link.
-# Until it is clicked, mail to tax@ is rejected, not lost silently.
+# Until it is clicked, mail to them is rejected, not lost silently.
 #
 # The shared API token cannot manage Email Routing, so these resources
 # use the cloudflare.mail provider (providers.tf) with a token of their
@@ -62,5 +62,15 @@ resource "cloudflare_email_routing_rule" "tax" {
   enabled  = true
 
   matchers = [{ type = "literal", field = "to", value = "tax@${var.domain}" }]
+  actions  = [{ type = "forward", value = [cloudflare_email_routing_address.owner.email] }]
+}
+
+resource "cloudflare_email_routing_rule" "hi" {
+  provider = cloudflare.mail
+  zone_id  = var.zone_id
+  name     = "hi@ to the owner"
+  enabled  = true
+
+  matchers = [{ type = "literal", field = "to", value = "hi@${var.domain}" }]
   actions  = [{ type = "forward", value = [cloudflare_email_routing_address.owner.email] }]
 }
