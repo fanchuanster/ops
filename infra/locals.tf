@@ -6,7 +6,7 @@ locals {
 
   bucket_name = "noblesee${local.suffix}"
 
-  # The site lives on books.<domain>; the apex serves nothing.
+  # The site lives on books.<domain>; the apex redirects to recirc.<domain> (repo kj).
   hostname = var.environment == "production" ? "books.${var.domain}" : "${var.environment}-books.${var.domain}"
 
   tags = {

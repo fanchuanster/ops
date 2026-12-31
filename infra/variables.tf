@@ -9,7 +9,7 @@ variable "zone_id" {
 }
 
 variable "domain" {
-  description = "Zone apex. The site is served on books.<domain>; the apex itself points nowhere."
+  description = "Zone apex. The site is served on books.<domain>; the apex redirects to recirc.<domain> (repo kj)."
   type        = string
   default     = "noblesee.com"
 }

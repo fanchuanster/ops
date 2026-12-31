@@ -1,7 +1,7 @@
 # DNS.
 #
-# The site's record (books.<domain>) is the tunnel CNAME in tunnel.tf. The apex and www have no records: the site moved to books on
-# 2026-10-28 and noblesee.com itself points nowhere.
+# The site's record (books.<domain>) is the tunnel CNAME in tunnel.tf. The site moved to books on
+# 2026-10-28; the apex and www are custom domains of the recirc Worker (repo kj), which owns their records.
 
 # Records that authorise NobleSee to send mail as this domain, for
 # Send-to-Kindle. Amazon silently discards a personal document whose

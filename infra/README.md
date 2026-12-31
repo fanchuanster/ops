@@ -174,9 +174,9 @@ rather than destroying wholesale.
 
 The site is served on `books.noblesee.com`, whose record is the tunnel CNAME
 in `tunnel.tf`. The apex `noblesee.com`
-and `www` deliberately point nowhere; if a hand-made apex record (such as the
-old Cloudflare Tunnel CNAME) is still in the zone, delete it in the dashboard —
-it is not managed here.
+and `www` redirect to `recirc.noblesee.com`. They are custom domains of the
+`recirc` Worker (repo `kj`, `cloud/cloudflare/wrangler.jsonc`), which owns their
+records: they are not managed here, and must not be deleted.
 
 
 ## OCR — no longer here
